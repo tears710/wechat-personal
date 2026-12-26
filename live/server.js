@@ -28,6 +28,8 @@ const scopes = require('../core/scopes');
 const promptfiles = require('../core/promptfiles');
 const replyconfig = require('../core/replyconfig');
 const updater = require('../core/updater');
+const channel = require('../core/channel');
+const agents = require('../core/agents');
 
 const PORT = Number(process.env.WX_PORT || 8788);
 const HOST = '127.0.0.1';
@@ -78,15 +80,57 @@ function bearer(req) {
 }
 
 /** 返回 {kind:'session'|'token', scopes} 或 null */
+/** 人工管理层实时叠加到读路径：打标/改分类立刻可见，不必等下一次构建 */
+function overlayManage(row) {
+  if (!row) return row;
+  const ov = manage.overrides('chat')[row.username];
+  if (!ov) return row;
+  const out = Object.assign({}, row);
+  if (ov.tags) out.tags = ov.tags;
+  if (ov.category) { out.category = ov.category; out.manual_category = 1; out.manualCategory = true; }
+  if (ov.note !== undefined) out.note = ov.note;
+  if (ov.status) out.status = ov.status;
+  if (ov.pinned !== undefined) { out.pinned = ov.pinned ? 1 : 0; }
+  if (ov.org) out.org = ov.org;
+  if (ov.project) out.project = ov.project;
+  return out;
+}
+
+/** 撤销人工分类后要露出 AI 判定，快照里存的是覆盖后的值，用 auto_category 回落 */
+function overlayChat(row) {
+  const out = overlayManage(row);
+  if (!out) return out;
+  const ov = manage.overrides('chat')[out.username];
+  if ((!ov || !ov.category) && out.auto_category) {
+    out.category = out.auto_category;
+    out.manual_category = 0; out.manualCategory = false;
+  }
+  return out;
+}
+
+function clientIp(req) {
+  return String(req.socket && req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+}
+
 function identify(req) {
   const t = bearer(req);
   if (t) {
-    const rec = auth.checkToken(t);
-    if (rec) return { kind: 'token', scopes: rec.scopes, name: rec.name };
+    const rec = auth.checkToken(t, clientIp(req));
+    if (rec) return { kind: 'token', scopes: rec.scopes, name: rec.name, id: rec.id };
   }
   const c = parseCookies(req);
-  if (c.wxs && auth.checkSession(c.wxs)) return { kind: 'session', scopes: ['read', 'write'] };
+  if (c.wxs && auth.checkSession(c.wxs)) return { kind: 'session', scopes: ['read', 'write'], cookie: c.wxs };
   return null;
+}
+
+/** Cookie 身份下的写操作要求同源，挡跨站表单；令牌身份不受影响 */
+function csrfOk(req) {
+  const origin = req.headers.origin || '';
+  if (!origin) return true;                       // 同源 fetch 之外的 CLI/curl 不带 Origin
+  try {
+    const u = new URL(origin);
+    return u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '[::1]';
+  } catch (e) { return false; }
 }
 
 /** 头像：直接读本机已解密的 head_image.db，不请求腾讯 CDN */
@@ -136,12 +180,35 @@ const routes = {
     hasData: setup.hasData(),
   }),
 
-  'POST /api/auth/login': (url, body) => {
+  'POST /api/auth/login': (url, body, ctx) => {
     if (!auth.isInitialized()) return { ok: false, error: '尚未设置密码，请先完成初始化' };
-    if (!auth.verifyPassword(body && body.password)) return { ok: false, error: '密码不正确' };
-    const s = auth.createSession();
+    const lock = auth.lockState();
+    if (lock.locked) {
+      audit.record({ actor: 'anonymous', action: 'auth.login.locked', ok: false });
+      return { ok: false, error: '失败次数过多，' + Math.ceil(lock.lockedMs / 1000) + ' 秒后再试', lockedMs: lock.lockedMs };
+    }
+    if (!auth.verifyPassword(body && body.password)) {
+      const r = auth.noteLogin(false);
+      audit.record({ actor: 'anonymous', action: 'auth.login.fail', ok: false, fails: r.fails });
+      return { ok: false, error: r.lockedMs ? '密码不正确，已临时锁定 ' + Math.ceil(r.lockedMs / 1000) + ' 秒' : '密码不正确', fails: r.fails, lockedMs: r.lockedMs };
+    }
+    auth.noteLogin(true);
+    const s = auth.createSession({ ua: ctx.ua, ip: ctx.ip });
+    audit.record({ actor: 'session', action: 'auth.login.ok', ok: true });
     return { ok: true, session: s };
   },
+
+  'GET /api/auth/sessions': (url, body, ctx) => ({ sessions: auth.listSessions(ctx.cookie), ttlHours: auth.SESSION_TTL / 3600000, idleMinutes: auth.IDLE_TTL / 60000 }),
+
+  'POST /api/auth/sessions/revoke': (url, body) => ({ ok: true, removed: auth.revokeSession(body && body.id) }),
+
+  'POST /api/auth/sessions/revoke-others': (url, body, ctx) => ({ ok: true, removed: auth.revokeOtherSessions(ctx.cookie) }),
+
+  'GET /api/auth/policy': () => ({
+    minPassword: auth.MIN_PASSWORD, defaultTtlDays: auth.DEFAULT_TTL_DAYS, maxTtlDays: auth.MAX_TTL_DAYS,
+    tokenPrefix: auth.TOKEN_PREFIX, lock: auth.lockState(),
+    sessionTtlHours: auth.SESSION_TTL / 3600000, idleMinutes: auth.IDLE_TTL / 60000,
+  }),
 
   'POST /api/auth/logout': (url, body, ctx) => { auth.destroySession(ctx.cookie); return { ok: true }; },
 
@@ -152,9 +219,15 @@ const routes = {
 
   'GET /api/auth/tokens': () => ({ tokens: auth.listTokens() }),
 
-  'POST /api/auth/tokens': (url, body) => auth.createToken(body && body.name, body && body.scopes),
+  'POST /api/auth/tokens': (url, body) => auth.createToken(body && body.name, body && body.scopes, {
+    description: body && body.description, expiresInDays: body && body.expiresInDays,
+  }),
 
-  'POST /api/auth/tokens/revoke': (url, body) => ({ ok: true, removed: auth.revokeToken(body && body.id) }),
+  'POST /api/auth/tokens/revoke': (url, body) => ({ ok: true, removed: auth.revokeToken(body && body.id, !!(body && body.purge)) }),
+
+  'POST /api/auth/tokens/rotate': (url, body) => auth.rotateToken(body && body.id, {
+    graceMinutes: body && body.graceMinutes, expiresInDays: body && body.expiresInDays,
+  }),
 
   'GET /api/setup/status': () => setup.status(),
 
@@ -201,16 +274,26 @@ const routes = {
     const type = url.searchParams.get('type') || '';
     const tag = url.searchParams.get('tag') || '';
     const status = url.searchParams.get('status') || '';
+    const ch = url.searchParams.get('channel') || '';
     const snap = paths.readJson(path.join(DATA, 'wechat.json'), { chats: [] });
     let list = snap.chats || [];
+    const channels = {};
+    for (const c of list) channels[c.channel || 'direct'] = (channels[c.channel || 'direct'] || 0) + 1;
+    list = list.map(c => {
+      const o = overlayManage(c);
+      const ov = manage.overrides('chat')[c.username];
+      if ((!ov || !ov.category) && c.autoCategory) return Object.assign({}, o, { category: c.autoCategory, manualCategory: false });
+      return o;
+    });
     if (q) list = list.filter(c => (c.name || '').includes(q) || (c.username || '').includes(q));
     if (cat) list = list.filter(c => c.category === cat);
+    if (ch) list = list.filter(c => (c.channel || 'direct') === ch);
     if (type === 'group') list = list.filter(c => c.isGroup);
     if (type === 'direct') list = list.filter(c => !c.isGroup);
     if (tag) list = list.filter(c => (c.tags || []).includes(tag));
     if (status === 'archived' || status === 'ignored') list = list.filter(c => c.status === status);
     else if (status === 'active') list = list.filter(c => (c.status || 'active') === 'active');
-    return { total: list.length, chats: list.slice(0, 2000), tags: (snap.tags || []) };
+    return { total: list.length, chats: list.slice(0, 2000), tags: (snap.tags || []), channels, channelList: channel.CHANNELS, categories: manage.categories() };
   },
 
   'GET /api/contacts': (url) => {
@@ -263,6 +346,32 @@ const routes = {
   'POST /api/replyconfig/chat': (url, body) => ({ ok: true, effective: replyconfig.setChat(body && body.chat, (body && body.patch) || {}) }),
 
   'POST /api/replyconfig/chat/remove': (url, body) => replyconfig.removeChat(body && body.chat),
+
+  'GET /api/taxonomy': () => ({ categories: manage.categories(), tags: manage.tagList(), colors: manage.TAG_COLORS }),
+
+  'POST /api/taxonomy/category': (url, body) => {
+    const b = body || {};
+    if (b.op === 'add') return { categories: manage.addCategory(b) };
+    if (b.op === 'delete') return manage.deleteCategory(b.name, b.moveTo);
+    return { categories: manage.updateCategory(b.name, { name: b.rename, patterns: b.patterns, note: b.note, order: b.order }) };
+  },
+
+  'POST /api/taxonomy/tag': (url, body) => {
+    const b = body || {};
+    if (b.op === 'add') return { tags: manage.createTag(b) };
+    if (b.op === 'delete') return manage.deleteTag(b.name);
+    return { tags: manage.updateTag(b.name, { name: b.rename, color: b.color, note: b.note }) };
+  },
+
+  'POST /api/chats/reset-category': (url, body) => manage.bulkResetCategory((body && body.keys) || []),
+
+  'GET /api/agents': () => agents.publicView(),
+
+  'POST /api/agents/config': (url, body) => ({ ok: true, config: agents.configure(body || {}), view: agents.publicView() }),
+
+  'POST /api/agents/test': async (url, body) => await agents.test(body && body.id),
+
+  'GET /api/providers': () => require('../core/providers').publicView(),
 
   'GET /api/update': () => ({ config: updater.load(), current: updater.currentVersion(), staged: updater.staged() }),
 
@@ -441,7 +550,7 @@ const routes = {
     if (!u) return { error: 'username required' };
     const db = store();
     try {
-      const chat = db.prepare('SELECT * FROM chat WHERE username = ?').get(u);
+      const chat = overlayChat(db.prepare('SELECT * FROM chat WHERE username = ?').get(u));
       const where = ['chat = ?'];
       const args = [u];
       if (q) { where.push('text LIKE ?'); args.push('%' + q + '%'); }
@@ -610,6 +719,11 @@ const server = http.createServer((req, res) => {
     json(res, { error: '未登录或令牌无效', code: 'unauthorized' }, 401);
     return;
   }
+  if (pathname.startsWith('/api/') && identity && identity.kind === 'session' && req.method !== 'GET' && !csrfOk(req)) {
+    audit.record({ actor: 'session', action: 'denied.csrf', target: pathname, ok: false });
+    json(res, { error: '跨站请求被拒绝', code: 'csrf' }, 403);
+    return;
+  }
   if (pathname.startsWith('/api/') && identity && identity.kind === 'token' && !isPublic) {
     const need = scopes.forRoute(req.method, pathname);
     if (!scopes.has(identity.scopes, need)) {
@@ -681,7 +795,7 @@ const server = http.createServer((req, res) => {
             if (Array.isArray(parsed.usernames)) parsed.usernames = parsed.usernames.map(redact.resolveId);
           }
         }
-        let out = handler(url, parsed, { identity: req._identity, cookie: parseCookies(req).wxs, res });
+        let out = handler(url, parsed, { identity: req._identity, cookie: parseCookies(req).wxs, ua: req.headers['user-agent'] || '', ip: clientIp(req), res });
         if (out && typeof out.then === 'function') out = await out;
         const sensitiveRead = pathname.startsWith('/api/export') || pathname.startsWith('/api/media') || pathname.startsWith('/api/audit');
         if (req.method !== 'GET' || sensitiveRead) {
@@ -703,7 +817,7 @@ const server = http.createServer((req, res) => {
         if (key === 'POST /api/live/check' || key === 'POST /api/sync') broadcast('sync', out);
         json(res, out);
       } catch (e) {
-        json(res, { error: e.message }, 500);
+        json(res, { error: e.message }, e.status || 500);
       }
     });
     return;

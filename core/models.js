@@ -12,6 +12,8 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawnSync } = require('child_process');
 const paths = require('../wxkey/paths');
+const providers = require('./providers');
+const agents = require('./agents');
 
 const FILE = path.join(paths.DATA, 'models.json');
 const KEYCHAIN_SERVICE = 'wechat-personal';
@@ -76,6 +78,8 @@ function publicView() {
   const m = load();
   return {
     protocols: PROTOCOLS, purposes: PURPOSES,
+    presets: providers.PRESETS, presetGroups: providers.GROUPS,
+    agents: agents.publicView(),
     routes: m.routes || {}, fallback: m.fallback || [],
     providers: m.providers.map(p => ({
       id: p.id, name: p.name, protocol: p.protocol, baseUrl: p.baseUrl,
@@ -228,7 +232,8 @@ function candidatesFor(purpose) {
 
 async function chat(messages, { purpose = 'default', maxTokens = 700, temperature = 0.3, timeoutMs = 45000 } = {}) {
   const chain = candidatesFor(purpose);
-  if (!chain.length) throw new Error('没有配置模型路由（设置 → 自定义模型）');
+  // 没配渠道就退回本机智能体 CLI（默认 qodercli），上层调用方无感
+  if (!chain.length) return await agents.chat(messages, { purpose, timeoutMs: Math.max(timeoutMs, 60000) });
   const errors = [];
   for (const { p, model } of chain) {
     if (!model) { errors.push(p.id + ': 未指定模型'); continue; }
@@ -244,7 +249,9 @@ async function chat(messages, { purpose = 'default', maxTokens = 700, temperatur
       return { text: out, model, provider: p.id, protocol: p.protocol, usage: data.usage || null };
     } catch (e) { errors.push(p.id + ': ' + e.message); }
   }
-  throw new Error(errors.join(' | '));
+  // 渠道全挂了再试智能体，别让一次网关故障把 AI 能力整体打掉
+  try { return await agents.chat(messages, { purpose, timeoutMs: Math.max(timeoutMs, 60000) }); }
+  catch (e) { throw new Error(errors.join(' | ') + ' | 智能体后端：' + e.message); }
 }
 
 async function test(id) {
@@ -263,10 +270,12 @@ async function test(id) {
   return result;
 }
 
-/** 兼容旧调用：返回默认路由的 provider（summarize 用它判断是否走模型） */
+/** 兼容旧调用：没有渠道时若有可用智能体，也算「有 AI 能力」 */
 function activeProvider() {
   const c = candidatesFor('default');
-  return c.length ? c[0].p : null;
+  if (c.length) return c[0].p;
+  const backends = agents.candidates();
+  return backends.length ? { id: 'agent:' + backends[0].id, name: backends[0].name, protocol: 'agent-cli' } : null;
 }
 
-module.exports = { FILE, PROTOCOLS, PURPOSES, publicView, upsert, remove, setRoute, setFallback, discover, chat, test, activeProvider, resolveKey };
+module.exports = { FILE, PROTOCOLS, PURPOSES, providers, agents, publicView, upsert, remove, setRoute, setFallback, discover, chat, test, activeProvider, resolveKey };

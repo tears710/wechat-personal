@@ -79,6 +79,12 @@ function forRoute(method, pathname) {
   if (pathname.startsWith('/api/export')) return 'export.read';
   if (pathname.startsWith('/api/audit')) return 'audit.read';
   if (pathname.startsWith('/api/auth/tokens')) return 'tokens.admin';
+  if (pathname.startsWith('/api/auth/sessions')) return 'tokens.admin';
+  if (pathname.startsWith('/api/auth/policy')) return 'insights.read';
+  if (pathname.startsWith('/api/taxonomy')) return method === 'GET' ? 'ontology.read' : 'manage.write';
+  if (pathname.startsWith('/api/chats/reset-category')) return 'manage.write';
+  if (pathname.startsWith('/api/agents')) return method === 'GET' ? 'insights.read' : 'config.write';
+  if (pathname.startsWith('/api/providers')) return 'insights.read';
   if (pathname.startsWith('/api/update')) return method === 'GET' ? 'insights.read' : 'setup.run';
   if (pathname.startsWith('/api/replyconfig')) return method === 'GET' ? 'insights.read' : 'config.write';
   if (pathname.startsWith('/api/config')) return method === 'GET' ? 'insights.read' : 'config.write';

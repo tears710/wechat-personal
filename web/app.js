@@ -19,6 +19,12 @@ function fmtTime(ts, withDate) {
 function rel(ts) {
   if (!ts) return '—';
   const diff = Math.floor(Date.now() / 1000) - ts;
+  if (diff < 0) {
+    const left = -diff;
+    if (left < 3600) return '还有 ' + Math.max(1, Math.floor(left / 60)) + ' 分钟';
+    if (left < DAY) return '还有 ' + Math.floor(left / 3600) + ' 小时';
+    return '还有 ' + Math.floor(left / DAY) + ' 天';
+  }
   if (diff < 3600) return Math.max(1, Math.floor(diff / 60)) + ' 分钟前';
   if (diff < DAY) return Math.floor(diff / 3600) + ' 小时前';
   if (diff < 30 * DAY) return Math.floor(diff / DAY) + ' 天前';
@@ -79,12 +85,13 @@ const S = {
   route: 'loading', tab: 'overview', chat: null, snap: null, detail: null,
   dark: localStorage.getItem('wx.theme') === 'dark',
   cfg: null, auth: null, newToken: null,
-  chatQuery: '', chatCat: '', chatType: '', chatTag: '', chatStatus: '', msgQuery: '',
+  chatQuery: '', chatCat: '', chatType: '', chatTag: '', chatStatus: '', chatChannel: '', msgQuery: '',
   sel: new Set(),
   ctQuery: '', ctRel: '', ctTag: '', ctSort: 'msgs', ctOrder: 'desc', ctOffset: 0, ctSel: new Set(),
   repConf: '', repStatus: '',
   step: 0, job: null, doctor: null, settingsSection: 'service',
   graphView: 'graph', relKind: 'group', relQuery: '',
+  sesAll: false, taxTab: 'cat', taxonomy: null, psGroup: null,
   g: null, gctl: null, onto: null, ontoStats: null, gFullHome: null, gLegendOff: localStorage.getItem('wx.gLegendOff') === '1',
   panelOff: localStorage.getItem('wx.panelOff') === '1',
   asideOff: localStorage.getItem('wx.asideOff') === '1',
@@ -112,6 +119,17 @@ function ddHtml(id, items, value, opts) {
         ${icon('Check', 14)}<span>${esc(i.label)}</span><span class="sp"></span>${i.n != null ? `<span class="n">${i.n}</span>` : ''}</button>`).join('')}
     </div></div>`;
 }
+/** 程序化设置下拉当前值（不触发 onChange） */
+function setDd(id, value) {
+  const box = document.getElementById(id);
+  if (!box) return;
+  const opt = [...box.querySelectorAll('.dd-opt')].find(o => o.dataset.v === String(value));
+  if (!opt) return;
+  box.dataset.value = String(value);
+  box.querySelector('.dd-label').textContent = opt.querySelector('span').textContent;
+  box.querySelectorAll('.dd-opt').forEach(x => x.setAttribute('aria-selected', String(x === opt)));
+}
+
 function bindDd(id, onChange) {
   const box = document.getElementById(id);
   if (!box) return;
@@ -689,7 +707,7 @@ function chatRow(c) {
     ${avatar(c.username, c.name, 28, !c.isGroup)}
     <div class="rmain">
       <div class="rname">${c.pendingMention ? '<span style="color:var(--warning)">●</span> ' : ''}${esc(c.name)}</div>
-      <div class="rsub">${esc(c.category || '')} · ${(c.msgs || 0).toLocaleString()} 条${(c.tags || []).length ? ' · ' + c.tags.map(esc).join(' / ') : ''}</div>
+      <div class="rsub">${esc(c.isGroup ? (c.category || '') : (CHANNEL_LABEL[c.channel] || c.category || ''))} · ${(c.msgs || 0).toLocaleString()} 条${(c.tags || []).length ? ' · ' + c.tags.map(esc).join(' / ') : ''}</div>
     </div>
     <div style="text-align:right"><div class="rtime">${fmtTime(c.lastTs)}</div>${c.unread ? `<span class="count">${c.unread > 99 ? '99+' : c.unread}</span>` : ''}</div>
   </button>`;
@@ -701,11 +719,133 @@ function bindChatRows(scope) {
   });
 }
 
+const CHANNEL_LABEL = { group: '群', direct: '单聊', official: '公众号', miniapp: '小程序通知', system: '系统', wecom: '企业微信' };
+
+/* --------------------------- 分类与标签管理 --------------------------- */
+async function openTaxonomy(tab) {
+  S.taxTab = tab || S.taxTab || 'cat';
+  const d = await api('/api/taxonomy');
+  S.taxonomy = d;
+  const isCat = S.taxTab === 'cat';
+  const cats = d.categories || [];
+  const tags = d.tags || [];
+  openDrawer(`
+    <button class="btn btn-sm btn-ghost close">关闭</button>
+    <h4 style="margin:0 0 4px">分类与标签</h4>
+    <div class="sub">分类回答「这是什么关系」，标签是你自己的口径。AI 先判，人工可覆盖；填了匹配词的人工分类也会参与自动判定。</div>
+    <div class="seg" id="taxTab" style="margin:12px 0">
+      <button data-v="cat" class="${isCat ? 'on' : ''}">群分类 ${cats.length}</button>
+      <button data-v="tag" class="${isCat ? '' : 'on'}">标签 ${tags.length}</button>
+    </div>
+    ${isCat ? `
+      <div class="card" style="overflow:hidden;margin-bottom:14px">
+        <table class="table"><thead><tr><th>分类</th><th>会话</th><th>人工</th><th>匹配词（参与 AI 判定）</th><th></th></tr></thead>
+        <tbody>${cats.map(c => `<tr>
+          <td><span class="chip ${c.builtin ? '' : 'brand'}">${esc(c.name)}</span>${c.builtin ? '' : ' <span class="caption faint">自定义</span>'}</td>
+          <td class="mono caption">${c.count}</td>
+          <td class="mono caption">${c.manual || 0}</td>
+          <td><input class="input" data-patterns="${esc(c.name)}" value="${esc((c.patterns || []).join(', '))}" placeholder="逗号分隔，留空则只能人工选" style="height:26px;font-size:var(--text-caption)"></td>
+          <td style="text-align:right;white-space:nowrap">
+            <button class="btn btn-sm" data-catsave="${esc(c.name)}">保存</button>
+            <button class="btn btn-sm" data-catrename="${esc(c.name)}">改名</button>
+            ${c.builtin ? '' : `<button class="btn btn-sm btn-danger" data-catdel="${esc(c.name)}">删除</button>`}
+          </td></tr>`).join('')}</tbody></table>
+      </div>
+      <div class="field"><label>新增分类</label>
+        <div style="display:flex;gap:8px">
+          <input class="input" id="ncName" placeholder="如 供应商群" style="width:150px">
+          <input class="input" id="ncPat" placeholder="匹配词，逗号分隔（可留空）" style="flex:1">
+          <button class="btn btn-primary btn-sm" data-act="catAdd">添加</button>
+        </div>
+        <div class="caption faint" style="margin-top:6px">内置分类不能删，但可以改匹配词或改名；删除自定义分类时会问你要不要迁到别的分类。</div>
+      </div>` : `
+      <div class="card" style="overflow:hidden;margin-bottom:14px">
+        <table class="table"><thead><tr><th>标签</th><th>会话</th><th>联系人</th><th>颜色</th><th>备注</th><th></th></tr></thead>
+        <tbody>${tags.map(t => `<tr>
+          <td><span class="chip ${esc(t.color)}">${esc(t.tag)}</span></td>
+          <td class="mono caption">${t.chats}</td>
+          <td class="mono caption">${t.contacts}</td>
+          <td>${ddHtml('tc_' + cssId(t.tag), (d.colors || []).map(c => ({ v: c, label: c })), t.color, { sm: true, style: 'width:92px' })}</td>
+          <td><input class="input" data-tnote="${esc(t.tag)}" value="${esc(t.note || '')}" placeholder="这个标签什么意思" style="height:26px;font-size:var(--text-caption)"></td>
+          <td style="text-align:right;white-space:nowrap">
+            <button class="btn btn-sm" data-tagsave="${esc(t.tag)}">保存</button>
+            <button class="btn btn-sm" data-tagrename="${esc(t.tag)}">改名/合并</button>
+            <button class="btn btn-sm btn-danger" data-tagdel="${esc(t.tag)}">删除</button>
+          </td></tr>`).join('') || '<tr><td colspan="6" class="caption muted" style="padding:16px">还没有标签</td></tr>'}</tbody></table>
+      </div>
+      <div class="field"><label>新增标签</label>
+        <div style="display:flex;gap:8px">
+          <input class="input" id="ntName" placeholder="如 CBS" style="width:150px">
+          <input class="input" id="ntNote" placeholder="备注（可留空）" style="flex:1">
+          <button class="btn btn-primary btn-sm" data-act="tagAdd">添加</button>
+        </div>
+        <div class="caption faint" style="margin-top:6px">改名会把所有会话和联系人上的旧标签一起换掉；改成已存在的名字就是合并。删除会从所有对象上摘掉。</div>
+      </div>`}`);
+  const drawer = $('#drawer');
+  $('#taxTab').onclick = (e) => { const b = e.target.closest('button'); if (b) openTaxonomy(b.dataset.v); };
+  const post = async (path, body) => {
+    try { await api(path, { method: 'POST', body: JSON.stringify(body) }); }
+    catch (e) { toast(e.message); return false; }
+    return true;
+  };
+  bindActs({
+    catAdd: async () => {
+      const name = $('#ncName').value.trim();
+      if (!name) return toast('先填分类名');
+      if (await post('/api/taxonomy/category', { op: 'add', name, patterns: $('#ncPat').value })) { toast('已添加'); openTaxonomy('cat'); renderTab(); }
+    },
+    tagAdd: async () => {
+      const name = $('#ntName').value.trim();
+      if (!name) return toast('先填标签名');
+      if (await post('/api/taxonomy/tag', { op: 'add', name, note: $('#ntNote').value })) { toast('已添加'); openTaxonomy('tag'); renderTab(); }
+    },
+  }, drawer);
+  $$('[data-catsave]', drawer).forEach(b => b.onclick = async () => {
+    const name = b.dataset.catsave;
+    const input = drawer.querySelector(`[data-patterns="${cssQ(name)}"]`);
+    if (await post('/api/taxonomy/category', { name, patterns: input.value })) { toast('已保存匹配词，下次构建生效'); openTaxonomy('cat'); }
+  });
+  $$('[data-catrename]', drawer).forEach(b => b.onclick = async () => {
+    const from = b.dataset.catrename;
+    const to = prompt('把「' + from + '」改名为：', from);
+    if (!to || to === from) return;
+    if (await post('/api/taxonomy/category', { name: from, rename: to })) { toast('已改名'); openTaxonomy('cat'); renderTab(); }
+  });
+  $$('[data-catdel]', drawer).forEach(b => b.onclick = async () => {
+    const name = b.dataset.catdel;
+    const to = prompt('删除「' + name + '」。已用它的会话迁到哪个分类？留空则回到 AI 判定：', '');
+    if (to === null) return;
+    if (await post('/api/taxonomy/category', { op: 'delete', name, moveTo: to })) { toast('已删除'); openTaxonomy('cat'); renderTab(); }
+  });
+  $$('[data-tagsave]', drawer).forEach(b => b.onclick = async () => {
+    const name = b.dataset.tagsave;
+    const dd = drawer.querySelector('#tc_' + cssId(name));
+    const note = drawer.querySelector(`[data-tnote="${cssQ(name)}"]`);
+    if (await post('/api/taxonomy/tag', { name, color: dd ? dd.dataset.value : undefined, note: note ? note.value : '' })) { toast('已保存'); openTaxonomy('tag'); }
+  });
+  $$('[data-tagrename]', drawer).forEach(b => b.onclick = async () => {
+    const from = b.dataset.tagrename;
+    const to = prompt('把标签「' + from + '」改名为（填已存在的名字就是合并）：', from);
+    if (!to || to === from) return;
+    if (await post('/api/taxonomy/tag', { name: from, rename: to })) { toast('已改名/合并'); openTaxonomy('tag'); renderTab(); }
+  });
+  $$('[data-tagdel]', drawer).forEach(b => b.onclick = async () => {
+    const name = b.dataset.tagdel;
+    if (!confirm('删除标签「' + name + '」？会从所有会话和联系人上摘掉。')) return;
+    if (await post('/api/taxonomy/tag', { op: 'delete', name })) { toast('已删除'); openTaxonomy('tag'); renderTab(); }
+  });
+  tags.forEach(t => bindDd('tc_' + cssId(t.tag), () => {}));
+}
+
+function cssId(s) { return String(s).replace(/[^A-Za-z0-9_-]/g, '_'); }
+function cssQ(s) { return String(s).replace(/["\\]/g, '\\$&'); }
+
 /* --------------------------------- 会话 --------------------------------- */
 async function tabChats(panel, body) {
-  const qs = new URLSearchParams({ q: S.chatQuery, cat: S.chatCat, type: S.chatType, tag: S.chatTag, status: S.chatStatus });
+  const qs = new URLSearchParams({ q: S.chatQuery, cat: S.chatCat, type: S.chatType, tag: S.chatTag, status: S.chatStatus, channel: S.chatChannel });
   const data = await api('/api/chats?' + qs);
   const list = data.chats || [];
+  if (!S.taxonomy) S.taxonomy = await api('/api/taxonomy');
   if (!S.chat && list.length) S.chat = list[0].username;
   const detail = S.chat ? await api('/api/chat?username=' + encodeURIComponent(S.chat) + '&limit=200&q=' + encodeURIComponent(S.msgQuery)) : { chat: null, msgs: [] };
   S.detail = detail;
@@ -715,21 +855,24 @@ async function tabChats(panel, body) {
       <div class="panel-title"><span class="title-sm">会话</span><span class="caption muted">${data.total}</span></div>
       ${searchHtml('cq', S.chatQuery, '搜索会话', { sm: true })}
       <div class="filterbar">
-        <div class="seg" id="segType">${[['', '全部'], ['group', '群'], ['direct', '单聊']].map(([v, l]) =>
-          `<button data-v="${v}" class="${S.chatType === v ? 'on' : ''}">${l}</button>`).join('')}</div>
-        ${ddHtml('ccat', ['', '客户群', '同事群', '同业群', '家人群', '其他群', '公众号', '单聊'].map(c => ({ v: c, label: c || '全部分类' })), S.chatCat, { sm: true, style: 'flex:1' })}
+        ${ddHtml('cchan', [{ v: '', label: '全部渠道' }].concat((data.channelList || []).map(c => ({ v: c.id, label: c.label, n: (data.channels || {})[c.id] || 0 }))), S.chatChannel, { sm: true, style: 'flex:1' })}
+        ${ddHtml('ccat', [{ v: '', label: '全部分类' }].concat((data.categories || []).filter(c => c.count || c.manual).map(c => ({ v: c.name, label: c.name, n: c.count }))), S.chatCat, { sm: true, style: 'flex:1' })}
       </div>
       <div class="filterbar">
         ${ddHtml('ctag', [{ v: '', label: '全部标签' }].concat((data.tags || []).map(t => ({ v: t.tag, label: t.tag, n: t.chats }))), S.chatTag, { sm: true, style: 'flex:1' })}
         ${ddHtml('cstatus', [['', '全部状态'], ['active', '正常'], ['archived', '已归档'], ['ignored', '已忽略']].map(([v, l]) => ({ v, label: l })), S.chatStatus, { sm: true, style: 'flex:1' })}
+        <button class="btn btn-sm btn-icon" data-act="taxonomy" title="分类与标签管理" aria-label="分类与标签管理">${icon('Tag', 14)}</button>
       </div>
     </div>
     <div class="panel-body">${list.map(chatRow).join('') || '<div class="state" style="padding:28px 12px"><b>没有匹配的会话</b><p>换个词或清掉筛选。</p><div class="acts"><button class="btn btn-sm" data-act="clear">清除筛选</button></div></div>'}</div>
     <div class="panel-foot" id="selFoot"></div>`;
   bindChatRows(panel);
-  bindActs({ clear: () => { S.chatQuery = S.chatCat = S.chatType = S.chatTag = S.chatStatus = ''; renderTab(); } }, panel);
+  bindActs({
+    clear: () => { S.chatQuery = S.chatCat = S.chatType = S.chatTag = S.chatStatus = S.chatChannel = ''; renderTab(); },
+    taxonomy: () => openTaxonomy(),
+  }, panel);
   bindSearch('cq', (v) => { S.chatQuery = v; renderTab(); });
-  $('#segType').onclick = (e) => { const b = e.target.closest('button'); if (b) { S.chatType = b.dataset.v; renderTab(); } };
+  bindDd('cchan', (v) => { S.chatChannel = v; S.chatCat = ''; renderTab(); });
   bindDd('ccat', (v) => { S.chatCat = v; renderTab(); });
   bindDd('ctag', (v) => { S.chatTag = v; renderTab(); });
   bindDd('cstatus', (v) => { S.chatStatus = v; renderTab(); });
@@ -880,15 +1023,26 @@ function paintSelFoot() {
   const foot = $('#selFoot');
   if (!foot) return;
   if (!S.sel.size) { foot.innerHTML = '<span class="caption muted">勾选会话可批量打标</span>'; return; }
-  foot.innerHTML = `<div class="selbar" style="margin:0"><span>已选 ${S.sel.size}</span>
-    <input id="bTag" placeholder="加标签…"><button class="btn btn-sm" data-act="bAdd">打标</button>
-    <button class="btn btn-sm" data-act="bArch">归档</button><button class="btn btn-sm" data-act="bClear">取消</button></div>`;
+  const cats = (S.taxonomy && S.taxonomy.categories) || [];
+  const tags = (S.taxonomy && S.taxonomy.tags) || [];
+  foot.innerHTML = `<div class="selbar" style="margin:0;flex-wrap:wrap">
+    <span>已选 ${S.sel.size}</span>
+    ${ddHtml('bCat', [{ v: '', label: '设为分类…' }].concat(cats.map(c => ({ v: c.name, label: c.name }))), '', { sm: true, style: 'width:120px' })}
+    ${ddHtml('bTag', [{ v: '', label: '加标签…' }].concat(tags.map(t => ({ v: t.tag, label: t.tag }))), '', { sm: true, style: 'width:110px' })}
+    <button class="btn btn-sm" data-act="bResetCat" title="清除人工分类，回到 AI 判定">撤销分类</button>
+    <button class="btn btn-sm" data-act="bArch">归档</button>
+    <button class="btn btn-sm" data-act="bClear">取消</button></div>`;
   const bulk = async (patch) => {
     const r = await api('/api/manage/bulk', { method: 'POST', body: JSON.stringify({ kind: 'chat', usernames: [...S.sel], patch }) });
     toast('已更新 ' + r.updated + ' 个'); S.sel.clear(); renderTab();
   };
+  bindDd('bCat', (v) => { if (v) bulk({ category: v }); });
+  bindDd('bTag', (v) => { if (v) bulk({ tags: [v] }); });
   bindActs({
-    bAdd: () => { const v = $('#bTag').value.trim(); if (v) bulk({ tags: [v] }); },
+    bResetCat: async () => {
+      const r = await api('/api/chats/reset-category', { method: 'POST', body: JSON.stringify({ keys: [...S.sel] }) });
+      toast('已撤销 ' + r.updated + ' 个的人工分类'); S.sel.clear(); renderTab();
+    },
     bArch: () => bulk({ status: 'archived' }),
     bClear: () => { S.sel.clear(); paintSelFoot(); },
   }, foot);
@@ -1791,6 +1945,8 @@ async function tabSettings(panel, body) {
   const tokens = (await api('/api/auth/tokens')).tokens || [];
   const logs = (await api('/api/send/log')).log.slice(0, 10);
   S.scopeGroups = (await api('/api/scopes')).groups;
+  S.authPolicy = await api('/api/auth/policy');
+  S.sessions = (await api('/api/auth/sessions')).sessions || [];
   S.models = await api('/api/models');
   S.audit = await api('/api/audit?limit=100&q=' + encodeURIComponent(S.auditQ || ''));
   S.rc = await api('/api/replyconfig');
@@ -1800,7 +1956,7 @@ async function tabSettings(panel, body) {
   for (const u of Object.keys(S.rc.chats || {})) {
     S.rcEff[u] = await api('/api/replyconfig/effective?chat=' + encodeURIComponent(u));
   }
-  const secs = [['service', '对外服务 MCP / CLI', 'Plug'], ['auth', '鉴权与令牌', 'Lock'], ['models', '自定义模型', 'Sparkles'], ['cli', 'qoder-cli 账号', 'Terminal'], ['audit', '日志审计', 'BookOpen'], ['update', '软件更新', 'Download'], ['auto', '自动回复', 'Send'], ['data', '数据与同步', 'Database'], ['look', '外观', 'Sun']];
+  const secs = [['service', '对外服务 MCP / CLI', 'Plug'], ['auth', '鉴权与令牌', 'Lock'], ['models', '模型与 AI 后端', 'Sparkles'], ['audit', '日志审计', 'BookOpen'], ['update', '软件更新', 'Download'], ['auto', '自动回复', 'Send'], ['data', '数据与同步', 'Database'], ['look', '外观', 'Sun']];
   panel.innerHTML = `<div class="panel-head"><div class="panel-title"><span class="title-sm">设置</span></div></div>
     <div class="panel-body">${secs.map(([id, l, ic]) => `<button class="navitem ${S.settingsSection === id ? 'on' : ''}" data-sec="${id}">${icon(ic, 15)} ${l}</button>`).join('')}</div>`;
   $$('[data-sec]', panel).forEach(b => b.onclick = () => { S.settingsSection = b.dataset.sec; renderTab(); });
@@ -1832,28 +1988,69 @@ node bin/wx export --type messages --out ./out.csv</div>
         </div>
       </div>`;
   } else if (sec === 'auth') {
+    const pol = S.authPolicy || {};
+    const ses = S.sessions || [];
+    const STATE_LABEL = { active: '生效中', expiring: '即将到期', expired: '已过期', revoked: '已吊销' };
+    const STATE_CHIP = { active: 'success', expiring: 'warning', expired: '', revoked: 'danger' };
     html = `
       <div class="section"><h2>鉴权与令牌</h2>
-        <p class="desc">页面登录用本机密码；MCP / CLI 用独立令牌，可分别轮换与吊销。</p>
+        <p class="desc">页面登录用本机密码；MCP / CLI 用个人访问令牌。做法对齐 GitLab / GitHub：固定前缀 + 校验和、明文只显示一次、必须有过期时间、支持轮换与吊销、记录最近使用。</p>
         ${S.newToken ? `<div class="banner" style="margin-bottom:12px">新令牌（只显示这一次）：<span class="mono">${esc(S.newToken)}</span>
           <button class="btn btn-sm" data-act="copyTok" style="margin-left:8px">复制</button></div>` : ''}
         <div class="card" style="padding:4px 16px;margin-bottom:12px">
-          <div class="checkline">${icon('Lock', 15)}<span>页面登录</span><span class="sp"></span><span class="chip success">已启用</span>
+          <div class="checkline">${icon('Lock', 15)}<span>页面登录</span><span class="sp"></span>
+            <span class="caption muted">密码至少 ${pol.minPassword || 10} 位 · 失败 5 次起指数锁定</span>
             <button class="btn btn-sm" data-act="chpw">修改密码</button></div>
-          <div class="checkline">${icon('ShieldCheck', 15)}<span>会话有效期</span><span class="sp"></span><span class="caption muted">12 小时 · 空闲 30 分钟锁定</span></div>
+          <div class="checkline">${icon('ShieldCheck', 15)}<span>会话</span><span class="sp"></span>
+            <span class="caption muted">${pol.sessionTtlHours || 12} 小时 · 空闲 ${pol.idleMinutes || 30} 分钟失效 · Cookie HttpOnly + SameSite=Strict</span></div>
+          <div class="checkline">${icon('KeyRound', 15)}<span>令牌策略</span><span class="sp"></span>
+            <span class="caption muted">前缀 <span class="mono">${esc(pol.tokenPrefix || 'wxp_')}</span> · 默认 ${pol.defaultTtlDays || 90} 天 · 最长 ${pol.maxTtlDays || 365} 天</span></div>
+          ${pol.lock && pol.lock.locked ? `<div class="checkline"><span style="color:var(--destructive)">登录已锁定</span><span class="sp"></span>
+            <span class="caption">${Math.ceil(pol.lock.lockedMs / 1000)} 秒后解锁</span></div>` : ''}
         </div>
+
+        <h3 class="title-sm" style="margin:18px 0 8px">登录会话</h3>
+        <div class="card" style="overflow:hidden;margin-bottom:8px">
+          <table class="table"><thead><tr><th>设备</th><th>来源</th><th>登录时间</th><th>最近活动</th><th>到期</th><th></th></tr></thead>
+          <tbody>${(S.sesAll ? ses : ses.slice(0, 6)).map(x => `<tr>
+            <td>${esc(x.device)}${x.current ? ' <span class="chip brand">当前</span>' : ''}</td>
+            <td class="mono caption muted">${esc(x.ip || '—')}</td>
+            <td class="caption muted">${rel(new Date(x.created).getTime() / 1000)}</td>
+            <td class="caption muted">${rel(new Date(x.seen).getTime() / 1000)}</td>
+            <td class="caption muted">${rel(new Date(x.expires).getTime() / 1000)}</td>
+            <td style="text-align:right">${x.current ? '' : `<button class="btn btn-sm btn-danger" data-sesrevoke="${esc(x.id)}">下线</button>`}</td>
+          </tr>`).join('') || '<tr><td colspan="6" class="caption muted" style="padding:16px">没有活动会话</td></tr>'}</tbody></table>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button class="btn btn-sm" data-act="sesOthers">下线其他全部会话</button>
+          ${ses.length > 6 ? `<button class="btn btn-sm btn-ghost" data-act="sesToggle">${S.sesAll ? '只看最近 6 个' : '显示全部 ' + ses.length + ' 个'}</button>` : ''}
+        </div>
+
+        <h3 class="title-sm" style="margin:22px 0 8px">访问令牌</h3>
         <div class="card" style="overflow:hidden">
-          <table class="table"><thead><tr><th>名称</th><th>作用域</th><th>令牌</th><th>最近使用</th><th></th></tr></thead>
-          <tbody>${tokens.map(t => `<tr><td>${esc(t.name)}</td>
-            <td>${t.scopes.map(x => `<span class="chip ${x === 'write' ? 'warning' : ''}">${x}</span>`).join(' ')}</td>
-            <td class="mono caption muted">${esc(t.prefix)}</td>
-            <td class="caption muted">${t.lastUsed ? rel(new Date(t.lastUsed).getTime() / 1000) : '未使用'}</td>
-            <td style="text-align:right"><button class="btn btn-sm btn-danger" data-revoke="${t.id}">吊销</button></td></tr>`).join('')
-              || '<tr><td colspan="5" class="muted caption" style="padding:16px">还没有令牌</td></tr>'}</tbody></table>
+          <table class="table"><thead><tr><th>名称 / 用途</th><th>能力</th><th>令牌</th><th>状态</th><th>到期</th><th>最近使用</th><th></th></tr></thead>
+          <tbody>${tokens.map(t => `<tr>
+            <td><div style="font-weight:550">${esc(t.name)}</div>${t.description ? `<div class="caption muted">${esc(t.description)}</div>` : ''}</td>
+            <td>${t.scopes.slice(0, 3).map(x => `<span class="chip">${esc(x)}</span>`).join(' ')}${t.scopes.length > 3 ? ` <span class="caption muted">+${t.scopes.length - 3}</span>` : ''}</td>
+            <td class="mono caption muted">${esc(t.prefix)}${t.legacy ? '<div class="caption" style="color:var(--warning)">旧格式，建议轮换</div>' : ''}</td>
+            <td><span class="chip ${STATE_CHIP[t.state] || ''}">${STATE_LABEL[t.state] || t.state}</span></td>
+            <td class="caption muted">${t.expiresAt ? new Date(t.expiresAt).toLocaleDateString('zh-CN') : '永不过期'}</td>
+            <td class="caption muted">${t.lastUsed ? rel(new Date(t.lastUsed).getTime() / 1000) : '未使用'}${t.lastUsedIp ? `<div class="mono faint">${esc(t.lastUsedIp)}</div>` : ''}</td>
+            <td style="text-align:right;white-space:nowrap">
+              ${t.state === 'revoked' || t.state === 'expired'
+                ? `<button class="btn btn-sm btn-danger" data-purge="${t.id}">清除</button>`
+                : `<button class="btn btn-sm" data-rotate="${t.id}">轮换</button>
+                   <button class="btn btn-sm btn-danger" data-revoke="${t.id}">吊销</button>`}
+            </td></tr>`).join('')
+              || '<tr><td colspan="7" class="muted caption" style="padding:16px">还没有令牌</td></tr>'}</tbody></table>
         </div>
         <div style="margin-top:14px">
+          <div class="grid2" style="max-width:620px">
+            <div class="field"><label>名称</label><input class="input" id="tkName" placeholder="如 mcp-claude"></div>
+            <div class="field"><label>有效期（天，最长 ${pol.maxTtlDays || 365}）</label><input class="input" id="tkDays" type="number" min="1" max="${pol.maxTtlDays || 365}" value="${pol.defaultTtlDays || 90}"></div>
+          </div>
+          <div class="field" style="max-width:620px"><label>用途说明</label><input class="input" id="tkDesc" placeholder="给谁用、干什么，便于日后清理"></div>
           <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px">
-            <input class="input" id="tkName" placeholder="令牌名称" style="width:200px">
             <button class="btn btn-sm" data-act="tkRead">只读预设</button>
             <button class="btn btn-sm" data-act="tkAll">全选</button>
             <button class="btn btn-sm" data-act="tkNone">清空</button>
@@ -1865,7 +2062,7 @@ node bin/wx export --type messages --out ./out.csv</div>
               ${g.items.map(i => `<label class="scope-item"><input type="checkbox" data-scope="${i.key}" ${['chats.read','messages.read','contacts.read','mentions.read','insights.read','ontology.read','persona.read'].includes(i.key) ? 'checked' : ''}> ${esc(i.name)}</label>`).join('')}
             </div>`).join('')}
           </div>
-          <div class="caption muted" style="margin-top:8px">每个能力单独授权。旧令牌的 read / write 会自动展开成对应集合。</div>
+          <div class="caption muted" style="margin-top:8px">每个能力单独授权；令牌只能调它被授权的路由。轮换会发新令牌并让旧令牌进入 60 分钟宽限期，吊销立即失效但保留记录供审计。</div>
         </div>
       </div>`;
   } else if (sec === 'models') {
@@ -1875,6 +2072,15 @@ node bin/wx export --type messages --out ./out.csv</div>
     html = `
       <div class="section"><h2>自定义模型</h2>
         <p class="desc">对齐业界约定：Provider ID 永久、一个 Provider 只说一种协议、Base URL 自带版本前缀、凭据用引用（钥匙串 / 环境变量 / 本机），接口不回传明文。</p>
+        <div class="card" style="padding:14px 16px;margin-bottom:12px;max-width:620px">
+          <div class="caption muted" style="margin-bottom:8px">从内置渠道开始（${(mv.presets || []).length} 个，选中即填好协议与 Base URL，密钥仍要你自己填）</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            ${ddHtml('psGroup', (mv.presetGroups || []).map(g => ({ v: g, label: g })), S.psGroup || (mv.presetGroups || [])[0], { sm: true, style: 'width:130px' })}
+            ${ddHtml('psPick', [{ v: '', label: '选一个渠道…' }].concat((mv.presets || []).filter(p => p.group === (S.psGroup || (mv.presetGroups || [])[0])).map(p => ({ v: p.id, label: p.name }))), '', { sm: true, style: 'flex:1;min-width:200px' })}
+            <button class="btn btn-sm" data-act="psApply">套用</button>
+          </div>
+          <div class="caption faint" style="margin-top:8px" id="psHint">本地推理与自建网关不需要密钥；官方渠道会给出申请地址。</div>
+        </div>
         <div class="card" style="padding:16px;display:flex;flex-direction:column;gap:12px;max-width:620px">
           ${ddHtml('mdPick', [{ v: '', label: '＋ 新建 Provider' }].concat(mv.providers.map(p => ({ v: p.id, label: p.name + ' · ' + p.id }))), cur.id || '', { style: 'width:100%' })}
           <div class="grid2">
@@ -1920,19 +2126,40 @@ node bin/wx export --type messages --out ./out.csv</div>
           <button class="btn btn-sm" data-act="saveFallback">保存回退</button>
         </div>
         <div class="caption muted" style="margin-top:10px">模型侧计费走 provider 账户；带 -tp 后缀的模型走 Token Plan 额度，改计费方式不会回写这里的配置。</div>
-      </div>`;
-  } else if (sec === 'cli') {
-    html = `
-      <div class="section"><h2>qoder-cli 账号</h2>
-        <p class="desc">这里只做本机 CLI 的账号与运行时状态查看、切换入口；登录本身要在终端完成设备码流程。</p>
-        <div class="card" style="padding:4px 16px;margin-bottom:12px">
-          <div class="checkline">${icon('Terminal', 15)}<span>国际版</span><span class="sp"></span><span class="mono caption muted">qodercli</span></div>
-          <div class="checkline">${icon('Terminal', 15)}<span>CN 版</span><span class="sp"></span><span class="mono caption muted">qoderclicn</span></div>
+      </div>
+      <div class="section">
+        <h2>AI 执行后端</h2>
+        <p class="desc">没有配置任何渠道时，会话总结 / 回复草稿 / 人设进化走本机已登录的智能体 CLI，用它们自己的账号与额度，本项目不再存一份密钥。渠道全部失败时也会退到这里。</p>
+        ${(() => {
+          const av = mv.agents || { backends: [], config: {} };
+          const ac = av.config || {};
+          return `
+        <div class="card" style="padding:4px 16px;margin-bottom:12px;max-width:720px">
+          <div class="checkline"><span>启用智能体兜底</span><span class="sp"></span><input type="checkbox" id="agOn" ${ac.enabled ? 'checked' : ''}></div>
+          <div class="checkline"><span>默认后端</span><span class="sp"></span>
+            ${ddHtml('agPick', (av.backends || []).map(b => ({ v: b.id, label: b.name + (b.installed ? '' : '（未安装）') })), ac.active || 'qodercli', { sm: true, style: 'width:200px' })}</div>
+          <div class="checkline"><span>回退顺序</span><span class="sp"></span>
+            <input class="input" id="agFb" value="${esc((ac.fallback || []).join(','))}" placeholder="后端 id，逗号分隔" style="width:240px;height:26px"></div>
+          <div class="checkline"><span>指定模型（留空用后端默认）</span><span class="sp"></span>
+            <input class="input" id="agModel" value="${esc(ac.model || '')}" placeholder="如 gpt-5.2-codex" style="width:200px;height:26px"></div>
+          <div class="checkline"><span>超时</span><span class="sp"></span>
+            <input class="input" id="agTimeout" type="number" value="${Math.round((ac.timeoutMs || 120000) / 1000)}" style="width:70px;height:26px"><span class="caption muted">秒</span></div>
         </div>
-        <div class="card mono caption" style="padding:10px 12px;background:var(--surface-hover);white-space:pre-wrap">qodercli --list-models          # 看当前账号可用模型
-qoderclicn --list-models
-qoderclicn --strict-mcp-config --print "..."   # 无头调用，避开全局 MCP 交互卡死</div>
-        <div class="caption muted" style="margin-top:10px">切换账号需要重新登录（设备码），不能在这里代填凭据。两个版本的登录态互不相通。</div>
+        <div class="card" style="overflow:hidden;max-width:720px">
+          <table class="table"><thead><tr><th>后端</th><th>状态</th><th>调用形态</th><th></th></tr></thead>
+          <tbody>${(av.backends || []).map(b => `<tr>
+            <td>${esc(b.name)}${b.active ? ' <span class="chip brand">默认</span>' : ''}${b.inFallback ? ' <span class="chip">回退</span>' : ''}</td>
+            <td>${b.installed ? `<span class="chip success">已安装</span><div class="caption faint mono">${esc(b.path)}</div>` : '<span class="chip">未安装</span>'}</td>
+            <td class="caption muted">${esc(b.note || '')}</td>
+            <td style="text-align:right"><button class="btn btn-sm" data-agtest="${b.id}" ${b.installed ? '' : 'disabled'}>测试</button></td>
+          </tr>`).join('')}</tbody></table>
+        </div>
+        <div style="display:flex;gap:8px;margin-top:12px">
+          <button class="btn btn-primary btn-sm" data-act="agSave">保存后端配置</button>
+          <span class="caption muted" style="align-self:center">${av.ready ? '当前链路可用' : '当前链路没有已安装的后端'}</span>
+        </div>
+        <div class="caption faint" style="margin-top:10px">未登录的后端会在测试里报「Not logged in」，需要你在终端里跑一次它自己的登录流程；本项目不代持这些账号。</div>`;
+        })()}
       </div>`;
   } else if (sec === 'audit') {
     const a = S.audit || { total: 0, items: [] };
@@ -2085,7 +2312,10 @@ qoderclicn --strict-mcp-config --print "..."   # 无头调用，避开全局 MCP
     newTok: async () => {
       const picked = $$('input[data-scope]:checked', body).map(x => x.dataset.scope);
       if (!picked.length) return toast('至少选一个能力');
-      const r = await api('/api/auth/tokens', { method: 'POST', body: JSON.stringify({ name: $('#tkName').value || 'default', scopes: picked }) });
+      const r = await api('/api/auth/tokens', { method: 'POST', body: JSON.stringify({
+        name: $('#tkName').value || 'default', scopes: picked,
+        description: $('#tkDesc').value.trim(), expiresInDays: Number($('#tkDays').value) || undefined,
+      }) });
       S.newToken = r.token; toast('令牌已生成'); renderTab();
     },
     tkRead: () => $$('input[data-scope]', body).forEach(x => x.checked = x.dataset.scope.endsWith('.read')),
@@ -2118,6 +2348,29 @@ qoderclicn --strict-mcp-config --print "..."   # 无头调用，避开全局 MCP
       renderTab();
     },
     delModel: async () => { await api('/api/models/remove', { method: 'POST', body: JSON.stringify({ id: $('#mdPick').dataset.value }) }); S.mdPick = null; S.models = await api('/api/models'); toast('已删除'); renderTab(); },
+    psApply: async () => {
+      const id = $('#psPick').dataset.value;
+      const p = ((S.models || {}).presets || []).find(x => x.id === id);
+      if (!p) return toast('先选一个渠道');
+      S.mdPick = '';
+      await renderTab();
+      $('#mdId2').value = p.id;
+      $('#mdName').value = p.name;
+      $('#mdUrl').value = p.baseUrl;
+      setDd('mdProto', p.protocol);
+      if (p.env) { setDd('mdKeyKind', 'env'); $('#mdKey').value = p.env; }
+      else { setDd('mdKeyKind', 'inline'); $('#mdKey').value = ''; }
+      if (p.models && p.models[0]) $('#mdModel').value = p.models[0];
+      toast('已套用「' + p.name + '」，填好密钥后保存');
+    },
+    agSave: async () => {
+      await api('/api/agents/config', { method: 'POST', body: JSON.stringify({
+        enabled: $('#agOn').checked, active: $('#agPick').dataset.value,
+        fallback: $('#agFb').value.split(',').map(x => x.trim()).filter(Boolean),
+        model: $('#agModel').value.trim(), timeoutMs: (Number($('#agTimeout').value) || 120) * 1000,
+      }) });
+      S.models = await api('/api/models'); toast('已保存'); renderTab();
+    },
     upSave: async () => {
       await api('/api/update/config', { method: 'POST', body: JSON.stringify({
         mode: $('#upMode').dataset.value, repo: $('#upRepo').value.trim(), branch: $('#upBranch').value.trim(),
@@ -2161,15 +2414,55 @@ qoderclicn --strict-mcp-config --print "..."   # 无头调用，避开全局 MCP
       } }) })).config;
       toast('策略已保存'); renderTab();
     },
+    sesToggle: () => { S.sesAll = !S.sesAll; renderTab(); },
+    sesOthers: async () => {
+      if (!confirm('下线除当前之外的全部会话？')) return;
+      const r = await api('/api/auth/sessions/revoke-others', { method: 'POST' });
+      toast('已下线 ' + r.removed + ' 个'); renderTab();
+    },
     kill: async () => { const r = await api('/api/send/kill', { method: 'POST' }); toast('已急停，取消 ' + r.cancelled + ' 条'); S.cfg = await api('/api/config'); renderTab(); },
     sync: async () => { const r = await api('/api/live/check', { method: 'POST' }); toast(r.changed ? '已同步 ' + r.ms + 'ms' : '没有变化'); renderTab(); },
     resetup: () => { S.route = 'setup'; S.step = 0; S.job = null; render(); },
   }, body);
   $$('[data-revoke]', body).forEach(b => b.onclick = async () => {
+    if (!confirm('吊销这个令牌？调用方会立即失效，记录保留供审计。')) return;
     await api('/api/auth/tokens/revoke', { method: 'POST', body: JSON.stringify({ id: b.dataset.revoke }) });
     toast('已吊销'); renderTab();
   });
+  $$('[data-purge]', body).forEach(b => b.onclick = async () => {
+    await api('/api/auth/tokens/revoke', { method: 'POST', body: JSON.stringify({ id: b.dataset.purge, purge: true }) });
+    toast('已清除记录'); renderTab();
+  });
+  $$('[data-rotate]', body).forEach(b => b.onclick = async () => {
+    const grace = prompt('旧令牌保留多少分钟宽限期？（0 表示立即失效）', '60');
+    if (grace === null) return;
+    try {
+      const r = await api('/api/auth/tokens/rotate', { method: 'POST', body: JSON.stringify({ id: b.dataset.rotate, graceMinutes: Number(grace) }) });
+      S.newToken = r.token;
+      toast('已轮换，旧令牌 ' + r.graceMinutes + ' 分钟后失效');
+    } catch (e) { toast(e.message); }
+    renderTab();
+  });
+  $$('[data-sesrevoke]', body).forEach(b => b.onclick = async () => {
+    await api('/api/auth/sessions/revoke', { method: 'POST', body: JSON.stringify({ id: b.dataset.sesrevoke }) });
+    toast('已下线'); renderTab();
+  });
+  $$('[data-agtest]', body).forEach(b => b.onclick = async () => {
+    b.disabled = true; b.textContent = '测试中…';
+    try {
+      const r = await api('/api/agents/test', { method: 'POST', body: JSON.stringify({ id: b.dataset.agtest }) });
+      toast(r.ok ? b.dataset.agtest + ' 可用 ' + r.ms + 'ms · ' + r.sample : b.dataset.agtest + ' 失败：' + r.error);
+    } catch (e) { toast(e.message); }
+    renderTab();
+  });
   bindDd('upMode', () => {});
+  bindDd('psGroup', (v) => { S.psGroup = v; renderTab(); });
+  bindDd('psPick', (v) => {
+    const p = ((S.models || {}).presets || []).find(x => x.id === v);
+    const hint = $('#psHint');
+    if (hint) hint.textContent = p ? [p.protocol, p.baseUrl || '（手填 Base URL）', p.keyUrl ? '申请密钥：' + p.keyUrl : '无需密钥', p.note || ''].filter(Boolean).join(' · ') : '本地推理与自建网关不需要密钥；官方渠道会给出申请地址。';
+  });
+  bindDd('agPick', () => {});
   bindDd('mdPick', (v) => { S.mdPick = v || null; renderTab(); });
   bindDd('mdProto', () => {});
   bindDd('mdKeyKind', () => {});

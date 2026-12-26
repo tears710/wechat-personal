@@ -1,4 +1,6 @@
 'use strict';
+const { LABEL: CHANNEL_LABEL } = require('./channel');
+const channelLabel = (c) => CHANNEL_LABEL[c.channel] || '单聊';
 /*
  * 构建：解密库 → 统一模型 → 本地索引库 + 本体 + 页面快照 + 回复建议。
  * 入口：node core/build.js [--quiet]
@@ -33,7 +35,7 @@ function writeStore(model, ontology) {
                       msg_count INTEGER, last_ts INTEGER, unread INTEGER, summary TEXT,
                       category TEXT, auto_category TEXT, org TEXT, project TEXT, pending_mention INTEGER,
                       tags TEXT, status TEXT, note TEXT, pinned INTEGER, manual_category INTEGER, owner TEXT,
-                      my_alias TEXT, my_alias_votes INTEGER);
+                      my_alias TEXT, my_alias_votes INTEGER, channel TEXT);
     CREATE TABLE chat_member(chat TEXT, member TEXT, PRIMARY KEY(chat, member));
     CREATE TABLE msg(id INTEGER PRIMARY KEY, chat TEXT, ts INTEGER, sender TEXT, kind TEXT, text TEXT, mention INTEGER);
     CREATE INDEX idx_msg_chat ON msg(chat, ts);
@@ -64,16 +66,16 @@ function writeStore(model, ontology) {
   }
 
   const insChat = db.prepare(`INSERT OR REPLACE INTO chat(username, name, is_group, members, msg_count, last_ts, unread, summary,
-    category, auto_category, org, project, pending_mention, tags, status, note, pinned, manual_category, owner, my_alias, my_alias_votes)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+    category, auto_category, org, project, pending_mention, tags, status, note, pinned, manual_category, owner, my_alias, my_alias_votes, channel)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
   const insMember = db.prepare('INSERT OR REPLACE INTO chat_member(chat, member) VALUES (?,?)');
   const nodeOf = (u) => nodeByKey.get('group:' + u) || nodeByKey.get('person:' + u) || {};
   for (const c of model.chats) {
     const n = nodeOf(c.username);
     insChat.run(c.username, c.name, c.isGroup ? 1 : 0, c.members.length, c.msgCount, c.lastTs, c.unread,
-      c.summary || '', n.category || (c.isGroup ? '' : '单聊'), n.autoCategory || '', n.org || '', n.project || '', pendOf(c.username),
+      c.summary || '', n.category || (c.isGroup ? '' : channelLabel(c)), n.autoCategory || '', n.org || '', n.project || '', pendOf(c.username),
       JSON.stringify(n.tags || []), n.status || 'active', n.note || '', n.pinned ? 1 : 0, n.manualCategory ? 1 : 0, c.owner || '',
-      c.myAlias || '', c.myAliasVotes || 0);
+      c.myAlias || '', c.myAliasVotes || 0, c.channel || 'direct');
     for (const m of c.members) insMember.run(c.username, m);
   }
 
@@ -98,7 +100,9 @@ function buildSnapshot(model, ontology, suggestions) {
     return {
       username: c.username, name: c.name, isGroup: c.isGroup,
       members: c.members.length, msgs: c.msgCount, lastTs: c.lastTs, unread: c.unread,
-      category: node.category || (c.isGroup ? '其他群' : '单聊'),
+      category: node.category || (c.isGroup ? '其他群' : channelLabel(c)),
+      channel: c.channel || 'direct',
+      appTally: c.appTally || null,
       autoCategory: node.autoCategory || '',
       manualCategory: !!node.manualCategory,
       org: node.org || '', project: node.project || '',

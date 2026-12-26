@@ -1,4 +1,5 @@
 'use strict';
+const channel = require('./channel');
 /*
  * 从解密库抽取全量数据 → 统一模型。
  * 只读；不做任何写回微信库的动作。
@@ -149,6 +150,15 @@ function extract({ onProgress } = {}) {
         try { rawCnt = db.decodeText(row.cnt); } catch (e) { rawCnt = ''; }
         if (!rawCnt && row.cmp != null) { try { rawCnt = db.decodeText(row.cmp); } catch (e) {} }
         const kind = schema.classify(type, rawCnt);
+        // appmsg 的 <type> 是权威信号：5=图文链接（公众号），33/36=小程序卡片
+        if (kind === 'app' || kind === 'link') {
+          const at = /<appmsg[\s\S]*?<type>(\d+)<\/type>/.exec(rawCnt);
+          const n = at ? Number(at[1]) : 0;
+          const t = chat.appTally || (chat.appTally = { mini: 0, article: 0, other: 0 });
+          if (n === 33 || n === 36) t.mini++;
+          else if (n === 5 || kind === 'link') t.article++;
+          else t.other++;
+        }
         let body = readableText(kind, rawCnt);
         let senderHint = '';
         if (chatUser.endsWith('@chatroom')) {
@@ -176,6 +186,7 @@ function extract({ onProgress } = {}) {
       list.sort((a, b) => a.ts - b.ts);
       msgs.set(chatUser, list);
       chat.msgCount = list.length;
+      chat.channel = channel.channelOf(chat.username, chat.isGroup, channel.statsOf(list), chat.appTally);
       if (list.length) {
         const last = list[list.length - 1];
         chat.lastTs = Math.max(chat.lastTs, last.ts);
@@ -222,6 +233,8 @@ function extract({ onProgress } = {}) {
       }
     }
   }
+
+  for (const c of chats.values()) if (!c.channel) c.channel = channel.channelOf(c.username, c.isGroup, null, c.appTally);
 
   const chatList = [...chats.values()].filter(c => {
     const managed = ov[c.username] && Object.keys(ov[c.username]).length;

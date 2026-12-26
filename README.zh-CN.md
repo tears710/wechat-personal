@@ -15,15 +15,18 @@
 | 取密钥 | macOS：克隆容器、ad-hoc 重签副本、lldb 在 `CCKeyDerivationPBKDF` 断点采参、逐库 HMAC 校验。原容器只读，回滚已验证。 |
 | 解密 | SQLCipher 4 页级（4096 字节/页，reserve 80 = IV 16 + HMAC-SHA512 64）。 |
 | 数据管理 | 消息、联系人、群、会话 → 本地 SQLite。搜索、浏览、打标、分类覆盖、归档/忽略、备注、置顶、CSV 导出。 |
+| 渠道分类 | 会话按入口分：群 / 单聊 / **公众号** / **小程序通知** / 系统 / 企业微信。规则显式（`gh_` 前缀、微信自己的服务通知号、纯卡片账号按 `appmsg` 的 33/36 与 5 分流）。 |
+| 分类与标签 | AI 先判群分类；你可以增删改名分类、给它填匹配词让它参与自动判定，并按会话或批量覆盖。标签有独立注册表，带颜色、备注、改名/合并、删除，改动会传播到所有会话与联系人。人工改动立刻可见，不用等重建。 |
 | 个人本体 | `我 / 联系人 / 群 / 机构 / 项目`，关系**与动作**均由聊天记录推导。规则显式、可覆盖。 |
 | 知识图谱 | AntV G6：辐射 / 力导向 / 网格 / 圆形 / 分类聚合五种视图，实体与关系筛选、活跃窗口、邻居聚焦（1–3 跳）、搜索定位、拖动固定、展开群成员、小地图、右键菜单、PNG / JSON 导出。 |
 | 关系强度 | 群↔我、联系人↔我 的可解释打分：参与度、双向平衡、回复时延、共同群、新鲜度。人工标签优先。 |
 | 需要我 | 识别要你回复的内容（催办/待确认/请求/提问/点名），带紧急度与等待时长。一键把草稿填进微信——**不发送**。 |
 | 人设 | 从你自己的消息孵化说话风格与事实记忆；自进化并留版本；`IDENTITY.md` / `SOUL.md` / `MEMORY.md` 可编辑、可切版本。 |
 | 脱敏 | `关 / 轻 / 演示`，服务端统一改写，导出与截图同样安全。脱敏开启时禁止发送。 |
-| 鉴权与审计 | 本机密码 + 会话 Cookie；MCP/CLI 用独立令牌，**按能力逐项授权**。所有写操作与敏感读取留痕。 |
+| 鉴权与审计 | 本机密码（强度策略 + 连续失败指数锁定）与会话 Cookie（HttpOnly、SameSite=Strict，按设备列出并可逐个下线）。MCP/CLI 用个人访问令牌：`wxp_` 前缀 + 校验和、只显示一次、**必须过期**（默认 90 天，上限 365 天）、按能力授权、轮换带宽限期、吊销保留审计记录、记录最近使用时间与来源。Cookie 写操作校验同源。所有写操作与敏感读取留痕。 |
 | 自动回复设置 | 按会话配置 + 全局闸门继承、干跑、每次尝试前重验、幂等键、失败熔断。 |
-| 模型接入 | 多协议（OpenAI Completions / Responses、Anthropic Messages、Ollama）、凭据引用（钥匙串/环境变量/本机）、模型发现、按用途路由与回退。 |
+| 模型接入 | 内置 51 个渠道预置（国内官方、国际官方、聚合网关、本地推理、自建网关）。多协议（OpenAI Completions / Responses、Anthropic Messages、Ollama）、凭据引用（钥匙串/环境变量/本机）、模型发现、按用途路由与回退。 |
+| 智能体兜底 | 没配渠道、或渠道全部失败时，AI 能力走本机已登录的智能体 CLI：**qodercli（默认）**、qoderclicn、Codex、Claude Code、Pi、OpenCode、DeepSeek Harness、WorkBuddy、Gemini。用它们自己的账号与额度，本项目不再存一份密钥。 |
 | 入口 | Web 控制台、MCP Server、CLI——同一份数据、同一套令牌。 |
 | 桌面 | Rust + Tauri 壳；启动时拉起本地服务，退出时回收。 |
 
@@ -68,6 +71,12 @@ node bin/wx search "keyword" --limit 20
 node bin/wx chats --tag <tag> --json
 node bin/wx persona
 node bin/wx export --type messages --chat <id> --out ./out.csv
+node bin/wx taxonomy                  # 分类与标签及用量
+node bin/wx providers                 # 内置渠道目录
+node bin/wx agents                    # 智能体后端与安装状态
+node bin/wx token-create --name mcp --scopes chats.read,messages.read --days 90
+node bin/wx token-rotate --id <id> --grace 60
+node bin/wx sessions                  # 活动登录（需 tokens.admin）
 ```
 
 ### MCP

@@ -28,7 +28,15 @@ const DEFAULT_RULES = {
 
 function loadRules() {
   const custom = paths.readJson(RULES_FILE, null);
-  return Object.assign({}, DEFAULT_RULES, custom || {});
+  const rules = Object.assign({}, DEFAULT_RULES, custom || {});
+  // 人工新增的分类若填了匹配词，就参与自动判定；没填的只作为人工可选项
+  const extra = require('./manage').categoryRules();
+  if (extra.length) {
+    const byName = new Map(rules.categories.map(c => [c.name, c]));
+    for (const c of extra) byName.set(c.name, { name: c.name, patterns: c.patterns });
+    rules.categories = [...byName.values()];
+  }
+  return rules;
 }
 
 function classifyGroup(name, rules, official) {

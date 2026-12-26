@@ -19,6 +19,9 @@
  *   wx relation-set --kind person --key <id> --relation 家人 --importance 3
  *   wx tokens / wx token-create --name n [--write] / wx token-revoke --id x
  *   wx update [check|download|apply-source] / wx update config --repo owner/name
+ *   wx token-create --name n [--scopes a,b] [--desc "..."] [--days 90] / wx token-rotate --id x [--grace 60]
+ *   wx sessions / wx session-revoke --id x | --others
+ *   wx taxonomy / wx providers / wx agents [test --id x | config --active x]
  *
  * 通用：--json 输出原始 JSON；--url 覆盖服务地址。
  */
@@ -247,14 +250,74 @@ async function main() {
     return;
   }
   if (cmd === 'token-create') {
-    const d = await call('/api/auth/tokens', { method: 'POST', body: JSON.stringify({ name: flag('name', 'cli'), scopes: has('write') ? ['read', 'write'] : ['read'] }) });
+    const scopeFlag = flag('scopes');
+    const scopes = scopeFlag && scopeFlag !== true ? String(scopeFlag).split(',').map(x => x.trim()).filter(Boolean)
+      : (has('write') ? ['read', 'write'] : ['read']);
+    const d = await call('/api/auth/tokens', { method: 'POST', body: JSON.stringify({
+      name: flag('name', 'cli'), scopes, description: flag('desc', '') || '', expiresInDays: Number(flag('days', 0)) || undefined,
+    }) });
     console.log('令牌（只显示这一次）：' + d.token);
+    console.log('能力：' + d.record.scopes.join(',') + ' · 到期：' + (d.record.expiresAt || '永不'));
+    return;
+  }
+  if (cmd === 'token-rotate') {
+    const id = flag('id');
+    if (!id) die('用法：wx token-rotate --id <id> [--grace 60] [--days 90]');
+    const d = await call('/api/auth/tokens/rotate', { method: 'POST', body: JSON.stringify({ id, graceMinutes: Number(flag('grace', 60)), expiresInDays: Number(flag('days', 0)) || undefined }) });
+    console.log('新令牌（只显示这一次）：' + d.token);
+    console.log('旧令牌 ' + d.graceMinutes + ' 分钟后失效');
+    return;
+  }
+  if (cmd === 'sessions') {
+    const d = await call('/api/auth/sessions');
+    if (has('json')) return out(d);
+    table(d.sessions.map(x => ({ 设备: x.device, 当前: x.current ? '是' : '', 来源: x.ip, 登录: x.created, 最近活动: x.seen, id: x.id })));
+    return;
+  }
+  if (cmd === 'session-revoke') {
+    if (has('others')) { out(await call('/api/auth/sessions/revoke-others', { method: 'POST' })); return; }
+    const id = flag('id');
+    if (!id) die('用法：wx session-revoke --id <id> | --others');
+    out(await call('/api/auth/sessions/revoke', { method: 'POST', body: JSON.stringify({ id }) }));
+    return;
+  }
+  if (cmd === 'taxonomy') {
+    const d = await call('/api/taxonomy');
+    if (has('json')) return out(d);
+    console.log('群分类：');
+    table(d.categories.map(c => ({ 分类: c.name, 内置: c.builtin ? '是' : '', 会话: c.count, 人工: c.manual, 匹配词: (c.patterns || []).join(',') })));
+    console.log('标签：');
+    table(d.tags.map(t => ({ 标签: t.tag, 会话: t.chats, 联系人: t.contacts, 颜色: t.color, 备注: t.note })));
+    return;
+  }
+  if (cmd === 'agents') {
+    const sub = argv[1];
+    if (sub === 'test') { out(await call('/api/agents/test', { method: 'POST', body: JSON.stringify({ id: flag('id') }) })); return; }
+    if (sub === 'config') {
+      const body = {};
+      for (const k of ['active', 'model']) if (flag(k)) body[k] = flag(k);
+      if (flag('fallback')) body.fallback = String(flag('fallback')).split(',').map(x => x.trim()).filter(Boolean);
+      if (has('off')) body.enabled = false;
+      if (has('on')) body.enabled = true;
+      out(await call('/api/agents/config', { method: 'POST', body: JSON.stringify(body) }));
+      return;
+    }
+    const d = await call('/api/agents');
+    if (has('json')) return out(d);
+    console.log('默认后端：' + d.config.active + ' · 回退：' + (d.config.fallback || []).join(',') + ' · 链路可用：' + d.ready);
+    table(d.backends.map(b => ({ 后端: b.name, id: b.id, 已安装: b.installed ? '是' : '', 默认: b.active ? '是' : '', 路径: b.path })));
+    return;
+  }
+  if (cmd === 'providers') {
+    const d = await call('/api/providers');
+    if (has('json')) return out(d);
+    table(d.presets.map(p => ({ 渠道: p.name, id: p.id, 分组: p.group, 协议: p.protocol, BaseURL: p.baseUrl, 环境变量: p.env })));
     return;
   }
   if (cmd === 'token-revoke') {
     const id = flag('id');
-    if (!id) die('用法：wx token-revoke --id <id>');
-    out(await call('/api/auth/tokens/revoke', { method: 'POST', body: JSON.stringify({ id }) }));
+    if (!id) die('用法：wx token-revoke --id <id> [--purge]');
+    out(await call('/api/auth/tokens/revoke', { method: 'POST', body: JSON.stringify({ id, purge: has('purge') }) }));
     return;
   }
   if (cmd === 'update') {

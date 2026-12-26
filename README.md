@@ -15,15 +15,18 @@ Decrypt → model → sense in real time → draft replies. No telemetry, no upl
 | Key capture | macOS: clone the app container, ad-hoc re-sign a copy, break on `CCKeyDerivationPBKDF` under lldb, verify per-database HMAC. Original container is read-only; rollback is verified. |
 | Decryption | SQLCipher 4 page-level (4096 B/page, reserve 80 = IV 16 + HMAC-SHA512 64). |
 | Data management | Messages, contacts, groups, sessions → local SQLite. Search, browse, tag, override category, archive/ignore, notes, pin, CSV export. |
+| Channels | Chats are split by entry point: group / direct / **official account** / **mini-program notification** / system / WeCom. Rules are explicit (`gh_` prefix, WeChat's own service-notification ids, and `appmsg` type 33/36 vs 5 for card-only accounts). |
+| Taxonomy | AI classifies groups first; you can add/rename/delete categories, give them match words so they join the automatic pass, and override per chat or in bulk. Tags have their own registry with colours, notes, rename/merge and delete that propagate everywhere. Manual edits show up immediately, no rebuild needed. |
 | Personal ontology | `me / person / group / org / project` with relations **and actions** derived from chat history. Rules are explicit and overridable. |
 | Knowledge graph | AntV G6: radial / force / grid / circular / category-clustered views, type & relation filters, activity window, neighbourhood focus (1–3 hops), search-to-locate, drag-to-pin, expand group members, minimap, context menu, PNG / JSON export. |
 | Relationship strength | Explainable scoring for group↔me and contact↔me: participation, two-way balance, reply latency, shared groups, freshness. Manual labels override. |
 | Needs me | Classifies what needs your reply (urge / confirm / request / question / mention), with urgency and waiting time. One click fills the draft into WeChat — **it does not send**. |
 | Persona | Incubates your writing style and fact memory from your own messages; self-evolves with version history; editable `IDENTITY.md` / `SOUL.md` / `MEMORY.md` with version switching. |
 | Redaction | `off / light / demo`, applied server-side so exports and screenshots are safe too. Sending is blocked while redaction is on. |
-| Auth & audit | Local password + session cookie; MCP/CLI use separate tokens with **per-capability scopes**. Every write and sensitive read is audited. |
+| Auth & audit | Local password (policy + exponential lockout on repeated failures) and session cookies (HttpOnly, SameSite=Strict, per-device list and revoke). MCP/CLI use personal access tokens: `wxp_` prefix + checksum, shown once, **mandatory expiry** (90 d default, 365 d cap), per-capability scopes, rotation with a grace period, revoke that keeps the audit record, last-used time and source. Same-origin check on cookie writes. Every write and sensitive read is audited. |
 | Auto-reply settings | Per-chat config with global guard inheritance, dry-run, send-check before each attempt, idempotency keys, failure breaker. |
-| Model providers | Multi-protocol (OpenAI Completions / Responses, Anthropic Messages, Ollama), credential references (keychain / env / local), model discovery, per-purpose routing and fallback. |
+| Model providers | 51 built-in channel presets (Chinese and international vendors, aggregators, local runtimes, self-hosted gateways). Multi-protocol (OpenAI Completions / Responses, Anthropic Messages, Ollama), credential references (keychain / env / local), model discovery, per-purpose routing and fallback. |
+| Agent fallback | With no channel configured — or when every channel fails — AI features run through a locally signed-in agent CLI: **qodercli (default)**, qoderclicn, Codex, Claude Code, Pi, OpenCode, DeepSeek Harness, WorkBuddy, Gemini. Uses their own accounts and quota; this project stores no extra key. |
 | Interfaces | Web console, MCP server, CLI — same data, same tokens. |
 | Desktop | Rust + Tauri shell; spawns the local service and reaps it on exit. |
 
@@ -68,6 +71,12 @@ node bin/wx search "keyword" --limit 20
 node bin/wx chats --tag <tag> --json
 node bin/wx persona
 node bin/wx export --type messages --chat <id> --out ./out.csv
+node bin/wx taxonomy                  # categories and tags with usage
+node bin/wx providers                 # built-in channel catalog
+node bin/wx agents                    # agent backends and install state
+node bin/wx token-create --name mcp --scopes chats.read,messages.read --days 90
+node bin/wx token-rotate --id <id> --grace 60
+node bin/wx sessions                  # active logins (needs tokens.admin)
 ```
 
 ### MCP
