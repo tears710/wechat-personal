@@ -1848,6 +1848,7 @@ qoderclicn --strict-mcp-config --print "..."   # 无头调用，避开全局 MCP
           <div class="checkline"><span>分支（源码通道）</span><span class="sp"></span><input class="input" id="upBranch" value="${esc(c.branch || 'main')}" style="width:120px;height:26px"></div>
           <div class="checkline"><span>检查间隔</span><span class="sp"></span><input class="input" id="upIv" type="number" value="${c.intervalHours || 24}" style="width:64px;height:26px"><span class="caption muted">小时</span></div>
           <div class="checkline"><span>自动下载（仍不自动安装）</span><span class="sp"></span><input type="checkbox" id="upAuto" ${c.autoDownload ? 'checked' : ''}></div>
+          <div class="checkline"><span>代理（可选）</span><span class="sp"></span><input class="input" id="upProxy" value="${esc(c.proxy || '')}" placeholder="http://127.0.0.1:7897" style="width:200px;height:26px"></div>
           <div class="checkline"><span>Ed25519 公钥</span><span class="sp"></span><input class="input" id="upKey" value="${esc(c.publicKey || '')}" placeholder="base64 SPKI；留空则拒绝安装" style="width:240px;height:26px"></div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -2000,7 +2001,7 @@ qoderclicn --strict-mcp-config --print "..."   # 无头调用，避开全局 MCP
     upSave: async () => {
       await api('/api/update/config', { method: 'POST', body: JSON.stringify({
         mode: $('#upMode').dataset.value, repo: $('#upRepo').value.trim(), branch: $('#upBranch').value.trim(),
-        intervalHours: Number($('#upIv').value), autoDownload: $('#upAuto').checked, publicKey: $('#upKey').value.trim(),
+        intervalHours: Number($('#upIv').value), autoDownload: $('#upAuto').checked, publicKey: $('#upKey').value.trim(), proxy: $('#upProxy').value.trim(),
       }) });
       S.upd = await api('/api/update'); toast('已保存'); renderTab();
     },

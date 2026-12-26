@@ -27,13 +27,15 @@ const DEFAULTS = {
   publicKey: '',            // Ed25519 公钥（base64 DER 或 raw hex），留空则拒绝安装
   mode: 'release',          // release | source
   branch: 'main',
+  proxy: '',
 };
 
 function load() { return Object.assign({}, DEFAULTS, paths.readJson(FILE, {})); }
 function save(c) { paths.writeJsonPrivate(FILE, c); return c; }
 function configure(patch) {
   const c = load();
-  const next = Object.assign({}, c, patch || {});
+  const next = Object.assign({}, c);
+  for (const k of Object.keys(DEFAULTS)) if (patch && patch[k] !== undefined) next[k] = patch[k];
   next.intervalHours = Math.max(1, Math.min(720, Number(next.intervalHours) || 24));
   if (!['release', 'source'].includes(next.mode)) next.mode = 'release';
   return save(next);
@@ -45,10 +47,31 @@ function manifestUrl(c) {
   return `https://github.com/${c.repo}/releases/latest/download/release-manifest.json`;
 }
 
+/** curl 认 HTTPS_PROXY/ALL_PROXY，Node fetch 不认；国内网络下 fetch 失败就退回 curl */
+function curlBytes(url, timeoutMs) {
+  const proxy = load().proxy || process.env.HTTPS_PROXY || process.env.https_proxy || process.env.ALL_PROXY || '';
+  const args = ['-fsSL', '--max-time', String(Math.ceil(timeoutMs / 1000)), '-A', 'wechat-personal-updater'];
+  if (proxy) args.push('--proxy', proxy);
+  const r = spawnSync('curl', args.concat(url), { encoding: 'buffer', maxBuffer: 256 * 1024 * 1024 });
+  if (r.status !== 0) throw new Error('curl 退出 ' + r.status + '：' + (r.stderr || '').toString().slice(0, 160));
+  return r.stdout;
+}
+
+async function fetchBytes(url, timeoutMs = 20000) {
+  try {
+    const r = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), headers: { 'User-Agent': 'wechat-personal-updater' } });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return Buffer.from(await r.arrayBuffer());
+  } catch (e) {
+    if (/^HTTP /.test(e.message)) throw e;
+    return curlBytes(url, timeoutMs);
+  }
+}
+
 async function fetchJson(url, timeoutMs = 20000) {
-  const r = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), headers: { 'User-Agent': 'wechat-personal-updater' } });
-  if (!r.ok) throw new Error('HTTP ' + r.status);
-  return await r.json();
+  const buf = await fetchBytes(url, timeoutMs);
+  try { return JSON.parse(buf.toString('utf8')); }
+  catch (e) { throw new Error('清单不是 JSON：' + buf.toString('utf8').slice(0, 120)); }
 }
 
 function cmpVer(a, b) {
@@ -96,6 +119,7 @@ async function check() {
     out.behind = Number((behind.stdout || '0').trim()) || 0;
     out.available = out.behind > 0;
     out.fetchError = r.status === 0 ? null : (r.stderr || '').slice(0, 200);
+    if (out.fetchError && /does not appear to be a git repository/.test(out.fetchError)) out.fetchError += '（本目录没有 origin 远端，源码通道需要先 git remote add origin）';
     return out;
   }
   const url = manifestUrl(c);
@@ -104,11 +128,15 @@ async function check() {
     const m = await fetchJson(url);
     out.latest = m.version;
     out.notes = m.notes || '';
-    out.assets = m.assets || [];
+    out.assets = (m.assets || []).map(a => Object.assign({}, a, {
+      url: a.url || (c.repo ? `https://github.com/${c.repo}/releases/download/v${String(m.version).replace(/^v/, '')}/${a.name}` : ''),
+    }));
     out.available = cmpVer(m.version, out.current) > 0;
     out.verified = verifyManifest(m, c.publicKey);
     out.manifest = m;
-  } catch (e) { out.error = e.message; }
+  } catch (e) {
+    out.error = /404/.test(e.message) ? '还没有发布 Release（或清单未上传）' : e.message;
+  }
   return out;
 }
 
@@ -122,9 +150,8 @@ async function download(checkResult) {
   const saved = [];
   for (const a of (checkResult.assets || [])) {
     if (!a.url || !a.sha256) continue;
-    const r = await fetch(a.url, { signal: AbortSignal.timeout(120000) });
-    if (!r.ok) throw new Error(a.name + ' HTTP ' + r.status);
-    const buf = Buffer.from(await r.arrayBuffer());
+    if (!a.url) throw new Error(a.name + ' 没有下载地址（配置 repo 或在清单里写 url）');
+    const buf = await fetchBytes(a.url, 120000);
     const hash = crypto.createHash('sha256').update(buf).digest('hex');
     if (hash !== a.sha256) throw new Error(a.name + ' 校验和不符');
     const p = path.join(STAGE, path.basename(a.name));
