@@ -16,6 +16,7 @@ Decrypt → model → sense in real time → draft replies. No telemetry, no upl
 | Decryption | SQLCipher 4 page-level (4096 B/page, reserve 80 = IV 16 + HMAC-SHA512 64). |
 | Data management | Messages, contacts, groups, sessions → local SQLite. Search, browse, tag, override category, archive/ignore, notes, pin, CSV export. |
 | Personal ontology | `me / person / group / org / project` with relations **and actions** derived from chat history. Rules are explicit and overridable. |
+| Knowledge graph | AntV G6: radial / force / grid / circular / category-clustered views, type & relation filters, activity window, neighbourhood focus (1–3 hops), search-to-locate, drag-to-pin, expand group members, minimap, context menu, PNG / JSON export. |
 | Relationship strength | Explainable scoring for group↔me and contact↔me: participation, two-way balance, reply latency, shared groups, freshness. Manual labels override. |
 | Needs me | Classifies what needs your reply (urge / confirm / request / question / mention), with urgency and waiting time. One click fills the draft into WeChat — **it does not send**. |
 | Persona | Incubates your writing style and fact memory from your own messages; self-evolves with version history; editable `IDENTITY.md` / `SOUL.md` / `MEMORY.md` with version switching. |
@@ -127,6 +128,10 @@ node wxkey/capture.js selftest      # lldb capture chain against a local probe (
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). The four ground rules: local-first, never fake a result, human-in-the-loop for outbound actions, read-back verification.
+
+## Third-party code
+
+No runtime npm dependencies. AntV G6 (MIT) is vendored for graph rendering — see [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ## License
 

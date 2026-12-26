@@ -85,6 +85,7 @@ const S = {
   repConf: '', repStatus: '',
   step: 0, job: null, doctor: null, settingsSection: 'service',
   graphView: 'graph', relKind: 'group', relQuery: '',
+  g: null, gctl: null, onto: null, ontoStats: null, gFullHome: null, gLegendOff: localStorage.getItem('wx.gLegendOff') === '1',
   panelOff: localStorage.getItem('wx.panelOff') === '1',
   asideOff: localStorage.getItem('wx.asideOff') === '1',
   needStatus: 'pending', needCat: '',
@@ -470,6 +471,11 @@ async function viewApp() {
 async function renderTab() {
   const body = $('#pageBody'), panel = $('#panel');
   if (!body) return;
+  if (S.gctl && !(S.tab === 'graph' && S.graphView === 'graph')) {
+    const full = $('#gw');
+    if (full && full.classList.contains('gfull')) { full.classList.remove('gfull'); document.body.classList.remove('gfull-on'); S.gFullHome = null; }
+    S.gctl.destroy(); S.gctl = null;
+  }
   body.innerHTML = `<div class="content">${skeleton(S.tab === 'chats' ? 'list' : 'kpi')}</div>`;
   try {
     if (S.tab === 'overview') await tabOverview(panel, body);
@@ -1267,31 +1273,274 @@ async function openRelationDrawer(kind, key) {
 }
 
 /* --------------------------------- 本体 --------------------------------- */
-const TYPE_COLOR = { me: 'chart-1', group: 'success', person: 'warning', org: 'info', project: 'priority-high' };
-const TYPE_LABEL = { me: '我', group: '群', person: '联系人', org: '机构', project: '项目' };
 
 async function tabGraph(panel, body) {
   if (S.graphView === 'relations') return tabRelations(panel, body);
   if (S.graphView === 'persona') return tabPersona(panel, body);
-  const g = await api('/api/graph');
-  const graph = g.graph || { nodes: [], edges: [] };
+  if (!window.WXGraph) throw new Error('图谱模块未加载（web/graph.js）');
+  if (!S.g) S.g = WXGraph.defaultState();
+  const g = S.g;
+  if (!S.onto) {
+    const o = await api('/api/ontology');
+    S.onto = o.ontology || { nodes: [], edges: [] };
+    S.ontoStats = o.stats || {};
+  }
+  const onto = S.onto;
+  if (!onto.nodes.length) {
+    panel.innerHTML = '';
+    body.innerHTML = `<div class="content">${stateBlock({ title: '还没有本体数据', desc: '先在 设置 → 服务 里跑一次构建。' })}</div>`;
+    return;
+  }
+  const view = WXGraph.buildView(onto, g);
+  const typeCount = {}, catCount = {}, relCount = {};
+  onto.nodes.forEach(n => { typeCount[n.type] = (typeCount[n.type] || 0) + 1; if (n.type === 'group') catCount[n.category || '其他群'] = (catCount[n.category || '其他群'] || 0) + 1; });
+  onto.edges.forEach(e => { relCount[e.type] = (relCount[e.type] || 0) + 1; });
+  const pal = WXGraph.palette();
+  const VIEWS = [
+    { v: 'radial', label: '辐射（我在中心）', layout: 'radial', combo: 'none' },
+    { v: 'cat', label: '分类聚合', layout: 'combo', combo: 'category' },
+    { v: 'org', label: '机构聚合', layout: 'combo', combo: 'org' },
+    { v: 'role', label: '角色聚合', layout: 'combo', combo: 'role' },
+    { v: 'force', label: '力导向', layout: 'force', combo: 'none' },
+    { v: 'grid', label: '网格（按消息量）', layout: 'grid', combo: 'none' },
+    { v: 'circle', label: '圆形', layout: 'circular', combo: 'none' },
+  ];
+  const curView = (VIEWS.find(v => v.layout === g.layout && v.combo === g.combo) || VIEWS[0]).v;
+  const LABELS = [{ v: 'key', label: '标签：关键节点' }, { v: 'all', label: '标签：全部' }, { v: 'none', label: '标签：关闭' }];
+
   panel.innerHTML = `<div class="panel-head">
-      <div class="panel-title"><span class="title-sm">本体</span><span class="caption muted">${graph.nodes.length}</span></div>
+      <div class="panel-title"><span class="title-sm">本体</span><span class="caption muted">${view.stats.nodes}</span></div>
       <div class="seg" id="gv"><button data-v="graph" class="on">图谱</button><button data-v="relations">关系</button><button data-v="persona">人设</button></div>
     </div>
-    <div class="panel-body"><div class="navgroup">实体类型</div>
-      ${Object.entries(TYPE_LABEL).map(([k, v]) => `<label class="navitem" style="cursor:pointer">
-        <input type="checkbox" data-type="${k}" ${k === 'person' ? '' : 'checked'}> ${v}
-        <span class="sp"></span><span class="caption muted">${graph.nodes.filter(n => n.type === k).length}</span></label>`).join('')}
-      <div class="navgroup">说明</div>
-      <div class="caption muted" style="padding:0 8px">默认只展示骨架（我 / 群 / 机构 / 项目）。联系人按需打开，避免几千条边糊成一团。</div>
+    <div class="panel-body">
+      <div class="navgroup">视图</div>
+      <div style="padding:0 8px 6px">${ddHtml('gView', VIEWS.map(v => ({ v: v.v, label: v.label })), curView, { sm: true })}</div>
+      <div style="padding:0 8px 6px">${ddHtml('gLabels', LABELS, g.labels, { sm: true })}</div>
+      <div class="navgroup">实体类型</div>
+      ${Object.entries(WXGraph.TYPE_LABEL).map(([k, v]) => `<label class="navitem" style="cursor:pointer">
+        <input type="checkbox" data-gtype="${k}" ${g.types.includes(k) ? 'checked' : ''} ${k === 'me' ? 'disabled' : ''}>
+        <i class="gdot" style="background:${k === 'group' ? pal.cats['其他群'] : pal.types[k]}"></i> ${v}
+        <span class="sp"></span><span class="caption muted">${typeCount[k] || 0}</span></label>`).join('')}
+      ${g.types.includes('person') ? `<div class="navblock">
+        <div class="caption muted" style="display:flex;justify-content:space-between"><span>联系人上限</span><span class="mono">${g.personLimit}</span></div>
+        <input type="range" id="gPL" min="10" max="600" step="10" value="${g.personLimit}">
+        <div class="caption faint">按互动量取前 N，双击群可临时展开其成员。</div></div>` : ''}
+      <div class="navgroup">群分类</div>
+      ${WXGraph.CAT_ORDER.filter(c => catCount[c]).map(c => `<label class="navitem" style="cursor:pointer">
+        <input type="checkbox" data-gcat="${esc(c)}" ${g.cats.includes(c) ? 'checked' : ''}> ${esc(c)}
+        <span class="sp"></span><span class="caption muted">${catCount[c]}</span></label>`).join('')}
+      <div class="navgroup">关系</div>
+      ${Object.keys(WXGraph.REL_COLOR_VAR).map(r => `<label class="navitem" style="cursor:pointer" title="${esc(WXGraph.REL_LABEL[r])}">
+        <input type="checkbox" data-grel="${esc(r)}" ${g.rels.includes(r) ? 'checked' : ''}>
+        <i class="gline" style="background:${pal.rels[r]}"></i> ${esc(r)}
+        <span class="sp"></span><span class="caption muted">${relCount[r] || 0}</span></label>`).join('')}
+      <div class="navgroup">筛选</div>
+      <div style="padding:0 8px 6px"><div class="seg" id="gAct">
+        ${[['all', '全部'], ['7', '7 天'], ['30', '30 天'], ['90', '90 天']].map(([v, l]) => `<button data-v="${v}" class="${g.active === v ? 'on' : ''}">${l}</button>`).join('')}
+      </div></div>
+      <div class="navitem"><span class="caption">最少消息</span><span class="sp"></span>
+        <input class="input" id="gMin" type="number" min="0" value="${g.minMsgs}" style="width:64px;height:26px"></div>
+      <label class="navitem" style="cursor:pointer"><input type="checkbox" data-gonly="pending" ${g.only.pending ? 'checked' : ''}> 只看待我回复</label>
+      <label class="navitem" style="cursor:pointer"><input type="checkbox" data-gonly="pinned" ${g.only.pinned ? 'checked' : ''}> 只看置顶</label>
+      <label class="navitem" style="cursor:pointer"><input type="checkbox" data-gonly="tagged" ${g.only.tagged ? 'checked' : ''}> 只看已打标</label>
+      <div style="padding:8px"><button class="btn btn-sm" style="width:100%" data-act="gReset">重置视图</button></div>
     </div>`;
-  body.innerHTML = `<div class="content"><div class="section">
-    <div class="graphwrap" id="gw"><canvas id="gc"></canvas><div class="gtip" id="gt"></div></div>
-    <p class="caption muted" style="margin-top:8px">${graph.nodes.length} 节点 / ${graph.edges.length} 边 · 滚轮缩放，拖动画布，悬停看详情。</p>
-  </div></div>`;
+
+  const egoNode = g.ego ? onto.nodes.find(n => n.id === g.ego.id) : null;
+  body.innerHTML = `<div class="content gpage">
+    <div class="gbar">
+      ${searchHtml('gQ', g.query, '搜索节点，回车定位', { sm: true })}
+      ${egoNode ? `<span class="chip brand">聚焦：${esc(egoNode.label)} · ${g.ego.depth} 跳</span>
+        <div class="seg" id="gDepth">${[1, 2, 3].map(d => `<button data-v="${d}" class="${g.ego.depth === d ? 'on' : ''}">${d} 跳</button>`).join('')}</div>
+        <button class="btn btn-sm btn-ghost" data-act="gEgoOff">退出聚焦</button>` : ''}
+      <span class="sp"></span>
+      <span class="caption muted" id="gStat">${view.stats.nodes} 节点 / ${view.stats.edges} 边${view.stats.pending ? ' · 待回复 ' + view.stats.pending : ''}${view.stats.isolated ? ' · 已隐藏孤立 ' + view.stats.isolated : ''}</span>
+      <button class="btn btn-sm btn-ghost" data-act="gZoomOut" title="缩小">${icon('Minus', 14)}</button>
+      <button class="btn btn-sm btn-ghost" data-act="gZoomIn" title="放大">${icon('Plus', 14)}</button>
+      <button class="btn btn-sm" data-act="gFit">${icon('Maximize', 13)} 适应</button>
+      <button class="btn btn-sm" data-act="gFull">${icon('Expand', 13)} 全屏</button>
+      <button class="btn btn-sm" data-act="gPng">${icon('Image', 13)} PNG</button>
+      <button class="btn btn-sm" data-act="gJson">${icon('Download', 13)} JSON</button>
+    </div>
+    <div class="graphwrap" id="gw">
+      <div class="glegend ${S.gLegendOff ? 'off' : ''}" id="gLegend">
+        <button class="glegend-toggle" data-act="gLegend" title="${S.gLegendOff ? '展开图例' : '收起图例'}">${icon('ChevronDown', 12)} 图例</button>
+        <div class="glegend-body">
+        ${view.stats.byType.me ? `<span><i style="background:${pal.types.me}"></i>我</span>` : ''}
+        ${WXGraph.CAT_ORDER.filter(c => view.nodes.some(n => n.data.type === 'group' && (n.data.category || '其他群') === c)).map(c => `<span><i style="background:${pal.cats[c]}"></i>${esc(c)} ${view.nodes.filter(n => n.data.type === 'group' && (n.data.category || '其他群') === c).length}</span>`).join('')}
+        ${['person', 'org', 'project'].filter(k => view.stats.byType[k]).map(k => `<span><i style="background:${pal.types[k]}"></i>${WXGraph.TYPE_LABEL[k]} ${view.stats.byType[k]}</span>`).join('')}
+        <hr class="divider" style="margin:4px 0">
+        ${Object.keys(WXGraph.REL_COLOR_VAR).filter(r => view.edges.some(e => e.data.type === r)).map(r => `<span title="${esc(WXGraph.REL_LABEL[r])}"><i class="gline" style="background:${pal.rels[r]}"></i>${esc(r)}</span>`).join('')}
+        </div>
+      </div>
+      ${view.stats.nodes ? '' : `<div class="gempty">${stateBlock({ title: '当前筛选没有节点', desc: '放宽筛选，或点左下「重置视图」。' })}</div>`}
+    </div>
+    <p class="caption muted" style="margin-top:8px">滚轮缩放 · 拖拽画布 · 拖动节点固定位置 · 悬停高亮邻居 · 单击看详情 · 双击展开 · 右键更多。共 ${onto.nodes.length} 个实体，按筛选取子图。</p>
+  </div>`;
+
   $('#gv').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; S.graphView = b.dataset.v; renderTab(); };
-  drawGraph(graph, panel);
+  bindSearch('gQ', (v) => { S.g.query = v; if (S.gctl) S.gctl.search(v); }, 200);
+  $('#gQ').onkeydown = async (e) => {
+    if (e.key !== 'Enter') return;
+    const ids = await S.gctl.search($('#gQ').value.trim());
+    if (!ids.length) return toast('没有匹配的节点');
+    await S.gctl.focus(ids[0]);
+    openGraphNode(ids[0]);
+  };
+  bindDd('gView', (v) => { const x = VIEWS.find(o => o.v === v); S.g.layout = x.layout; S.g.combo = x.combo; repaintGraph(); });
+  bindDd('gLabels', (v) => { S.g.labels = v; repaintGraph(); });
+  $('#gAct').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; S.g.active = b.dataset.v; repaintGraph(true); };
+  const pl = $('#gPL'); if (pl) pl.oninput = () => { S.g.personLimit = Number(pl.value); pl.previousElementSibling.lastElementChild.textContent = pl.value; };
+  if (pl) pl.onchange = () => repaintGraph();
+  $('#gMin').onchange = (e) => { S.g.minMsgs = Number(e.target.value) || 0; repaintGraph(); };
+  $$('input[data-gtype]', panel).forEach(cb => cb.onchange = () => {
+    const k = cb.dataset.gtype;
+    S.g.types = cb.checked ? [...new Set([...S.g.types, k])] : S.g.types.filter(x => x !== k);
+    repaintGraph(true);
+  });
+  $$('input[data-gcat]', panel).forEach(cb => cb.onchange = () => {
+    const c = cb.dataset.gcat;
+    S.g.cats = cb.checked ? [...S.g.cats, c] : S.g.cats.filter(x => x !== c);
+    repaintGraph();
+  });
+  $$('input[data-grel]', panel).forEach(cb => cb.onchange = () => {
+    const r = cb.dataset.grel;
+    S.g.rels = cb.checked ? [...S.g.rels, r] : S.g.rels.filter(x => x !== r);
+    repaintGraph();
+  });
+  $$('input[data-gonly]', panel).forEach(cb => cb.onchange = () => { S.g.only[cb.dataset.gonly] = cb.checked; repaintGraph(); });
+  if ($('#gDepth')) $('#gDepth').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; S.g.ego.depth = Number(b.dataset.v); repaintGraph(true); };
+  bindActs({
+    gLegend: () => { S.gLegendOff = !S.gLegendOff; localStorage.setItem('wx.gLegendOff', S.gLegendOff ? '1' : '0'); $('#gLegend').classList.toggle('off', S.gLegendOff); },
+    gReset: () => { S.g = WXGraph.defaultState(); S.gctl = null; renderTab(); },
+    gEgoOff: () => { S.g.ego = null; repaintGraph(true); },
+    gFit: () => S.gctl && S.gctl.fit(),
+    gZoomIn: () => S.gctl && S.gctl.zoomBy(1.25),
+    gZoomOut: () => S.gctl && S.gctl.zoomBy(0.8),
+    gFull: () => {
+      const wrap = $('#gw');
+      const on = !wrap.classList.contains('gfull');
+      if (on) {
+        // 祖先有 backdrop-filter，fixed 会被困在它的包含块里，全屏时挂到 body 下
+        S.gFullHome = { parent: wrap.parentNode, next: wrap.nextSibling };
+        document.body.appendChild(wrap);
+      } else if (S.gFullHome) {
+        S.gFullHome.parent.insertBefore(wrap, S.gFullHome.next);
+        S.gFullHome = null;
+      }
+      wrap.classList.toggle('gfull', on);
+      document.body.classList.toggle('gfull-on', on);
+      setTimeout(() => S.gctl && S.gctl.resize(), 60);
+      setTimeout(() => S.gctl && S.gctl.fit(), 220);
+    },
+    gPng: async () => {
+      try {
+        const url = await S.gctl.png();
+        const a = document.createElement('a');
+        a.href = url; a.download = 'ontology-graph.png'; a.click();
+        toast('已导出 PNG');
+      } catch (e) { toast('导出失败：' + e.message); }
+    },
+    gJson: () => {
+      const v = S.gctl.view;
+      download('ontology-view.json', JSON.stringify({ exportedAt: new Date().toISOString(), state: S.g, nodes: v.nodes, edges: v.edges }, null, 2));
+      toast('已导出当前视图');
+    },
+  }, document);
+
+  if (S.gctl) { S.gctl.destroy(); S.gctl = null; }
+  S.gctl = WXGraph.createController($('#gw'), {
+    onSelect: (id) => { if (id) openGraphNode(id); else closeDrawer(); },
+    onAction: (act, id) => graphAction(act, id),
+  });
+  await S.gctl.apply(view, S.g);
+}
+
+/** 只重画图和统计，不重建左侧面板（除非结构变了） */
+async function repaintGraph(structural) {
+  if (structural) return renderTab();
+  const view = WXGraph.buildView(S.onto, S.g);
+  const st = $('#gStat');
+  if (st) st.textContent = `${view.stats.nodes} 节点 / ${view.stats.edges} 边${view.stats.pending ? ' · 待回复 ' + view.stats.pending : ''}${view.stats.isolated ? ' · 已隐藏孤立 ' + view.stats.isolated : ''}`;
+  if (S.gctl) await S.gctl.apply(view, S.g);
+}
+
+async function graphAction(act, id) {
+  const n = (S.onto.nodes || []).find(x => x.id === id);
+  if (!n) return;
+  if (act === 'ego') { S.g.ego = { id, depth: 1 }; return renderTab(); }
+  if (act === 'expand') {
+    if (n.type !== 'group') { S.g.ego = { id, depth: 1 }; return renderTab(); }
+    S.g.expanded = [...new Set([...(S.g.expanded || []), id])];
+    if (!S.g.rels.includes('在')) S.g.rels.push('在');
+    toast('已展开「' + n.label + '」的成员');
+    return repaintGraph();
+  }
+  if (act === 'chat') { S.tab = 'chats'; S.chat = n.key; render(); return; }
+  if (act === 'rel') return openRelationDrawer(n.type === 'group' ? 'group' : 'person', n.key);
+  if (act === 'copy') {
+    try { await navigator.clipboard.writeText(n.key || n.id); toast('已复制 ' + (n.key || n.id)); }
+    catch (e) { toast(n.key || n.id); }
+  }
+}
+
+function openGraphNode(id) {
+  const n = (S.onto.nodes || []).find(x => x.id === id);
+  if (!n) return;
+  const kind = n.type === 'group' ? 'group' : n.type === 'person' ? 'person' : null;
+  const rows = [];
+  if (n.type === 'group') {
+    rows.push(['分类', n.category + (n.manualCategory ? '（人工）' : '')], ['机构', n.org || '—'], ['项目', n.project || '—'],
+      ['成员', n.members], ['消息', n.msgs], ['近 7 / 30 天', `${n.m7} / ${n.m30}`], ['我的发言(90天)', n.mine90],
+      ['最后活跃', rel(n.lastTs)], ['@我未回', n.pendingMention ? '是' : '否']);
+  } else if (n.type === 'person') {
+    rows.push(['角色', n.role + (n.manualRelation ? '（人工）' : '')], ['消息', n.msgs], ['单聊消息', n.directMsgs || 0],
+      ['共同群', n.groups || 0], ['机构', n.org || '—'], ['最后互动', rel(n.lastTs)]);
+  } else {
+    rows.push(['类型', WXGraph.TYPE_LABEL[n.type] || n.type], ['关联数', (S.onto.edges || []).filter(e => e.source === id || e.target === id).length]);
+  }
+  const neighbors = (S.onto.edges || []).filter(e => e.source === id || e.target === id).slice(0, 12);
+  openDrawer(`
+    <button class="btn btn-sm btn-ghost close">关闭</button>
+    <div style="display:flex;gap:10px;align-items:center;margin-bottom:4px">
+      ${kind ? avatar(n.key, n.label, 40, kind === 'person') : `<span class="gdot" style="width:14px;height:14px;background:${WXGraph.palette().types[n.type]}"></span>`}
+      <h4 style="margin:0">${esc(n.label)}</h4></div>
+    <div class="sub">${esc(WXGraph.TYPE_LABEL[n.type] || n.type)}${n.tags && n.tags.length ? ' · ' + n.tags.map(esc).join(' / ') : ''}</div>
+    <div class="card" style="padding:4px 14px;margin-bottom:14px">
+      ${rows.map(([k, v]) => `<div class="checkline" style="padding:7px 0"><span class="caption muted">${esc(k)}</span><span class="sp"></span><span class="caption mono">${esc(String(v == null ? '—' : v))}</span></div>`).join('')}
+    </div>
+    ${n.note ? `<div class="caption muted" style="margin-bottom:12px">${esc(n.note)}</div>` : ''}
+    ${kind ? '<div class="card" id="gRelBox" style="padding:12px 14px;margin-bottom:14px"></div>' : ''}
+    <div class="actions" style="margin-bottom:14px">
+      <button class="btn btn-primary btn-sm" data-act="nEgo">聚焦邻居</button>
+      ${n.type === 'group' ? '<button class="btn btn-sm" data-act="nExpand">展开成员</button>' : ''}
+      ${kind ? '<button class="btn btn-sm" data-act="nChat">打开会话</button>' : ''}
+      <button class="btn btn-sm" data-act="nCopy">复制 ID</button>
+    </div>
+    <div class="caption muted" style="margin-bottom:6px">直接关联（${neighbors.length}）</div>
+    <div class="card" style="padding:4px 10px">
+      ${neighbors.map(e => {
+        const otherId = e.source === id ? e.target : e.source;
+        const o = (S.onto.nodes || []).find(x => x.id === otherId);
+        return `<button class="row" data-goto="${esc(otherId)}" style="width:100%">
+          <i class="gline" style="background:${WXGraph.palette().rels[e.type] || '#888'}"></i>
+          <div class="rmain"><div class="rname">${esc(o ? o.label : otherId)}</div><div class="rsub">${esc(e.type)}</div></div>
+        </button>`;
+      }).join('') || '<div class="caption faint" style="padding:8px">没有关联</div>'}
+    </div>`);
+  bindActs({
+    nEgo: () => graphAction('ego', id),
+    nExpand: () => graphAction('expand', id),
+    nChat: () => graphAction('chat', id),
+    nCopy: () => graphAction('copy', id),
+  }, $('#drawer'));
+  $$('[data-goto]', $('#drawer')).forEach(b => b.onclick = async () => {
+    const target = b.dataset.goto;
+    closeDrawer();
+    if (S.gctl) { await S.gctl.focus(target); }
+    openGraphNode(target);
+  });
+  if (kind) loadRelationBox($('#gRelBox'), kind, n.key);
 }
 
 async function tabRelations(panel, body) {
@@ -1341,135 +1590,6 @@ async function tabRelations(panel, body) {
       </div>
     </div></div>`;
   $$('tbody tr[data-rel]', body).forEach(tr => tr.onclick = () => openRelationDrawer(kind, tr.dataset.rel));
-}
-
-function drawGraph(g, panel) {
-  const wrap = $('#gw'), canvas = $('#gc'), tip = $('#gt');
-  if (!canvas) return;
-  const ctx = canvas.getContext('2d');
-  const css = getComputedStyle(document.documentElement);
-  const color = (k) => css.getPropertyValue('--' + (TYPE_COLOR[k] || 'muted-foreground')).trim();
-  const active = new Set(Object.keys(TYPE_LABEL).filter(k => k !== 'person'));
-  let view = { x: 0, y: 0, k: 1 }, drag = null;
-
-  const nodes = g.nodes.map(n => Object.assign({}, n, {
-    x: (Math.random() - .5) * 400, y: (Math.random() - .5) * 400, vx: 0, vy: 0,
-    r: n.type === 'me' ? 15 : n.type === 'group' ? 6 + Math.min(8, Math.sqrt(n.msgs || 1)) : 5,
-  }));
-  const byId = new Map(nodes.map(n => [n.id, n]));
-  const links = g.edges.map(e => ({ s: byId.get(e.source), t: byId.get(e.target), type: e.type, w: e.weight || 1 })).filter(l => l.s && l.t);
-
-  function resize() {
-    const r = wrap.getBoundingClientRect();
-    canvas.width = r.width * devicePixelRatio; canvas.height = r.height * devicePixelRatio;
-    canvas.style.width = r.width + 'px'; canvas.style.height = r.height + 'px';
-    ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
-    draw();
-  }
-  function simulate(iters) {
-    for (let it = 0; it < iters; it++) {
-      const a = 1 - it / iters;
-      for (let i = 0; i < nodes.length; i++) {
-        const p = nodes[i];
-        for (let j = i + 1; j < nodes.length; j++) {
-          const q = nodes[j];
-          let dx = p.x - q.x, dy = p.y - q.y, d2 = dx * dx + dy * dy || .01;
-          if (d2 > 90000) continue;
-          const d = Math.sqrt(d2), f = 2400 * a / d2;
-          dx /= d; dy /= d;
-          p.vx += dx * f; p.vy += dy * f; q.vx -= dx * f; q.vy -= dy * f;
-        }
-        p.vx -= p.x * .0007 * a; p.vy -= p.y * .0007 * a;
-      }
-      for (const l of links) {
-        const dx = l.t.x - l.s.x, dy = l.t.y - l.s.y, d = Math.sqrt(dx * dx + dy * dy) || .01;
-        const f = (d - (120 + 60 * Math.log(1 + l.w))) * .004 * a;
-        l.s.vx += dx / d * f; l.s.vy += dy / d * f; l.t.vx -= dx / d * f; l.t.vy -= dy / d * f;
-      }
-      for (const n of nodes) { n.x += n.vx; n.y += n.vy; n.vx *= .82; n.vy *= .82; }
-    }
-  }
-  function fit() {
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const n of nodes) { if (!active.has(n.type)) continue; x0 = Math.min(x0, n.x); x1 = Math.max(x1, n.x); y0 = Math.min(y0, n.y); y1 = Math.max(y1, n.y); }
-    if (!isFinite(x0)) return;
-    const w = canvas.clientWidth, h = canvas.clientHeight;
-    view.k = Math.max(.3, Math.min(1.6, Math.min((w - 120) / Math.max(60, x1 - x0), (h - 120) / Math.max(60, y1 - y0))));
-    view.x = -((x0 + x1) / 2) * view.k; view.y = -((y0 + y1) / 2) * view.k;
-  }
-  function draw() {
-    const w = canvas.clientWidth, h = canvas.clientHeight;
-    ctx.clearRect(0, 0, w, h);
-    ctx.save(); ctx.translate(w / 2 + view.x, h / 2 + view.y); ctx.scale(view.k, view.k);
-    const border = css.getPropertyValue('--surface-border').trim();
-    const REL_COLOR = { '参与': '--success', '在': '--warning', '认识': '--chart-1', '归属': '--info', '对应': '--priority-high', '待我回复': '--destructive', '我发起': '--chart-1' };
-    for (const l of links) {
-      if (!active.has(l.s.type) || !active.has(l.t.type)) continue;
-      ctx.strokeStyle = css.getPropertyValue(REL_COLOR[l.type] || '--surface-border').trim() || border;
-      ctx.globalAlpha = .55;
-      ctx.lineWidth = Math.min(2.6, .6 + Math.log(2 + l.w) * .4);
-      if (l.type === '待我回复') ctx.setLineDash([4, 3]); else ctx.setLineDash([]);
-      ctx.beginPath(); ctx.moveTo(l.s.x, l.s.y); ctx.lineTo(l.t.x, l.t.y); ctx.stroke();
-      ctx.setLineDash([]); ctx.globalAlpha = 1;
-      if (view.k > 0.9 && l.s.type === 'me') {
-        ctx.font = '10px -apple-system,"PingFang SC",sans-serif';
-        ctx.fillStyle = css.getPropertyValue('--muted-foreground').trim();
-        ctx.textAlign = 'center';
-        ctx.fillText(l.type, (l.s.x + l.t.x) / 2, (l.s.y + l.t.y) / 2 - 3);
-      }
-    }
-    for (const n of nodes) {
-      if (!active.has(n.type)) continue;
-      ctx.beginPath(); ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
-      ctx.fillStyle = color(n.type); ctx.globalAlpha = n.type === 'me' ? 1 : .85; ctx.fill(); ctx.globalAlpha = 1;
-    }
-    const boxes = [];
-    const fg = css.getPropertyValue('--foreground').trim();
-    const bg = css.getPropertyValue('--page-canvas').trim();
-    for (const n of nodes) {
-      if (!active.has(n.type)) continue;
-      if (!(n.type === 'me' || n.type === 'group' || view.k > 1.35)) continue;
-      ctx.font = (n.type === 'me' ? '600 12px' : '11px') + ' -apple-system,"PingFang SC",sans-serif';
-      const label = (n.label || '').slice(0, 12);
-      const w2 = ctx.measureText(label).width;
-      const box = { x: n.x - w2 / 2 - 2, y: n.y + n.r + 1, w: w2 + 4, h: 13 };
-      if (boxes.some(b => !(box.x + box.w < b.x || box.x > b.x + b.w || box.y + box.h < b.y || box.y > b.y + b.h))) continue;
-      boxes.push(box);
-      ctx.fillStyle = bg; ctx.globalAlpha = .82; ctx.fillRect(box.x, box.y, box.w, box.h); ctx.globalAlpha = 1;
-      ctx.fillStyle = fg; ctx.textAlign = 'center'; ctx.fillText(label, n.x, n.y + n.r + 11);
-    }
-    ctx.restore();
-  }
-  function pick(mx, my) {
-    const w = canvas.clientWidth, h = canvas.clientHeight;
-    const x = (mx - w / 2 - view.x) / view.k, y = (my - h / 2 - view.y) / view.k;
-    let best = null, bd = 400;
-    for (const n of nodes) { if (!active.has(n.type)) continue; const d = (n.x - x) ** 2 + (n.y - y) ** 2; if (d < bd) { bd = d; best = n; } }
-    return best;
-  }
-  canvas.onmousemove = (e) => {
-    const r = canvas.getBoundingClientRect();
-    const n = pick(e.clientX - r.left, e.clientY - r.top);
-    if (n) {
-      tip.style.display = 'block';
-      tip.style.left = Math.min(e.clientX - r.left + 14, r.width - 290) + 'px';
-      tip.style.top = (e.clientY - r.top + 14) + 'px';
-      tip.innerHTML = `<b>${esc(n.label)}</b>` + (n.type === 'group'
-        ? `<div class="muted">${esc(n.category || '')}${n.org ? ' · ' + esc(n.org) : ''}<br>${n.msgs} 条 · 7 天 ${n.m7}${n.pendingMention ? ' · 待回复' : ''}</div>`
-        : n.type === 'person' ? `<div class="muted">${esc(n.role || '')} · ${n.msgs} 条</div>` : '');
-    } else tip.style.display = 'none';
-    if (drag) { view.x = drag.vx + (e.clientX - drag.x); view.y = drag.vy + (e.clientY - drag.y); draw(); }
-  };
-  canvas.onmousedown = (e) => { drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y }; };
-  window.onmouseup = () => { drag = null; };
-  canvas.onmouseleave = () => { tip.style.display = 'none'; };
-  canvas.onwheel = (e) => { e.preventDefault(); view.k = Math.max(.2, Math.min(4, view.k * Math.exp(-e.deltaY * .0015))); draw(); };
-  $$('input[data-type]', panel).forEach(cb => cb.onchange = () => {
-    if (cb.checked) active.add(cb.dataset.type); else active.delete(cb.dataset.type);
-    fit(); draw();
-  });
-  window.onresize = resize;
-  resize(); simulate(nodes.length > 500 ? 160 : 300); fit(); draw();
 }
 
 /* --------------------------------- 人设 --------------------------------- */
