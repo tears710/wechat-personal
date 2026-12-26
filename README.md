@@ -30,9 +30,26 @@ Decrypt → model → sense in real time → draft replies. No telemetry, no upl
 | Interfaces | Web console, MCP server, CLI — same data, same tokens. |
 | Desktop | Rust + Tauri shell; spawns the local service and reaps it on exit. |
 
+## Screenshots & usage
+
+All screenshots come from a **synthetic demo dataset** (`npm run demo`) — no real accounts or conversations.
+
+| | |
+| --- | --- |
+| ![Overview](docs/screenshots/01-overview.png) | ![Graph](docs/screenshots/09-graph.png) |
+| ![Channels](docs/screenshots/03-chats-official.png) | ![Models](docs/screenshots/12-models.png) |
+
+Full walkthrough: [docs/USAGE.md](docs/USAGE.md) (Chinese). Architecture diagrams: [docs/architecture](docs/architecture).
+
 ## Quick start
 
 Requirements: macOS 13+, Node >= 22, Xcode Command Line Tools, WeChat desktop 4.x.
+
+Just want to look around without touching your WeChat:
+
+```bash
+npm run demo        # synthetic data on http://127.0.0.1:8790
+```
 
 ```bash
 # 0. Environment check (read-only)
@@ -58,8 +75,16 @@ The web console walks you through the same steps on first run. Any failure can b
 
 ```bash
 npm run desktop:dev     # cargo run
-npm run desktop:pack    # dist/*.app  (release binary + Info.plist + icns + ad-hoc signature)
+npm run desktop:pack    # macOS: dist/*.app (release binary + Info.plist + icns + ad-hoc signature + bundled service code)
 ```
+
+Windows:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File desktop\pack.ps1   # portable folder + zip
+```
+
+Key capture and ComputerUse draft filling are **macOS-only** (lldb + Accessibility + Vision OCR). On Windows the console, MCP/CLI, ontology, needs-me, persona and reply drafts all work; import decrypted output produced on macOS. See [docs/USAGE.md](docs/USAGE.md) §6.
 
 ### CLI
 

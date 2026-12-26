@@ -23,6 +23,9 @@
     "desktop:dev": "cd desktop && WX_PROJECT=$(cd .. && pwd) cargo run",
     "desktop:build": "cd desktop && cargo build --release",
     "cli": "node bin/wx",
-    "desktop:pack": "bash desktop/pack.sh"
+    "desktop:pack": "bash desktop/pack.sh",
+    "demo:fixture": "node tools/demo-fixture.js",
+    "demo": "node tools/demo-fixture.js && WX_DATA=data-demo WX_WORK=data-demo/work WX_PORT=8790 WX_LIVE=0 node live/server.js",
+    "screenshots": "node tools/screenshots.js"
   }
 }

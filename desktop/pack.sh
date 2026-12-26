@@ -20,6 +20,14 @@ cp "target/release/$BIN" "$OUT/Contents/MacOS/$BIN"
 cp icons/icon.icns "$OUT/Contents/Resources/icon.icns"
 printf 'APPL????' > "$OUT/Contents/PkgInfo"
 
+# 服务代码随包走：换台机器也能开，不再依赖编译期路径
+mkdir -p "$OUT/Contents/Resources/app"
+for d in core live web wxkey bin; do
+  cp -R "$ROOT/$d" "$OUT/Contents/Resources/app/$d"
+done
+cp "$ROOT/package.json" "$OUT/Contents/Resources/app/package.json"
+find "$OUT/Contents/Resources/app" -name '.DS_Store' -delete 2>/dev/null || true
+
 cat > "$OUT/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

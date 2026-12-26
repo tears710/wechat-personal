@@ -93,9 +93,15 @@ function detect(force) {
   return detectCache;
 }
 
+/** 对外只给 ~ 相对路径：绝对路径会带出本机用户名，截图和导出都不该泄露 */
+function shortPath(p) {
+  const home = require('os').homedir();
+  return p && p.startsWith(home) ? '~' + p.slice(home.length) : p;
+}
+
 function publicView() {
   const c = load();
-  const list = detect();
+  const list = detect().map(b => Object.assign({}, b, { path: shortPath(b.path) }));
   return {
     config: c,
     backends: list.map(b => Object.assign({}, b, {

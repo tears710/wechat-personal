@@ -480,17 +480,28 @@ function status() {
 /* ----------------------------------- CLI ---------------------------------- */
 module.exports = { doctor, prepare, runCapture, verify, decrypt, restore, status, entitlementsPlist, sealEscapeLinks };
 
+/** 非 macOS 上给出明确边界，而不是抛一堆找不到路径的错 */
+function requireMacos(action) {
+  if (process.platform === 'darwin') return;
+  const e = new Error(
+    (action || '密钥捕获与解密') + ' 只支持 macOS：依赖 lldb 附加与微信 macOS 容器。' +
+    '当前平台 ' + process.platform + '。Windows / Linux 上可用控制台、MCP / CLI 与已有数据的分析；' +
+    '要导入数据，把 macOS 上产出的 ~/.wechat-personal/private/decrypted 拷到本机同路径后跑 node core/build.js。');
+  e.fatal = true;
+  throw e;
+}
+
 if (require.main === module) {
   const cmd = process.argv[2] || 'status';
   const has = (f) => process.argv.includes('--' + f);
   const val = (f, d) => { const i = process.argv.indexOf('--' + f); return i > 0 ? process.argv[i + 1] : d; };
   try {
-    if (cmd === 'doctor') log(JSON.stringify(doctor(), null, 2));
-    else if (cmd === 'prepare') log(JSON.stringify(prepare(), null, 2));
-    else if (cmd === 'capture') log(JSON.stringify({ candidates: runCapture(Number(val('seconds', 180))).candidates }, null, 2));
-    else if (cmd === 'verify') log(JSON.stringify(verify(), null, 2));
-    else if (cmd === 'decrypt') { const r = decrypt({ only: val('only') }); log(JSON.stringify({ decrypted: r.decrypted.length, skipped: r.skipped, failed: r.failed, bytes: human(r.totalBytes) }, null, 2)); }
-    else if (cmd === 'restore') log(JSON.stringify(restore({ relaunch: has('relaunch') }), null, 2));
+    if (cmd === 'doctor') log(JSON.stringify(Object.assign({ platform: process.platform, supported: process.platform === 'darwin' }, process.platform === 'darwin' ? doctor() : { note: '密钥捕获与解密只支持 macOS；其余功能可用' }), null, 2));
+    else if (cmd === 'prepare') { requireMacos('容器克隆与重签'); log(JSON.stringify(prepare(), null, 2)); }
+    else if (cmd === 'capture') { requireMacos('lldb 密钥捕获'); log(JSON.stringify({ candidates: runCapture(Number(val('seconds', 180))).candidates }, null, 2)); }
+    else if (cmd === 'verify') { requireMacos('密钥校验'); log(JSON.stringify(verify(), null, 2)); }
+    else if (cmd === 'decrypt') { requireMacos('解密编排'); const r = decrypt({ only: val('only') }); log(JSON.stringify({ decrypted: r.decrypted.length, skipped: r.skipped, failed: r.failed, bytes: human(r.totalBytes) }, null, 2)); }
+    else if (cmd === 'restore') { requireMacos('容器回滚'); log(JSON.stringify(restore({ relaunch: has('relaunch') }), null, 2)); }
     else log(JSON.stringify(status(), null, 2));
   } catch (e) {
     console.error(JSON.stringify({ error: e.message }, null, 2));

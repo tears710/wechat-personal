@@ -34,6 +34,8 @@ const agents = require('../core/agents');
 const PORT = Number(process.env.WX_PORT || 8788);
 const HOST = '127.0.0.1';
 const LIVE_INTERVAL = Number(process.env.WX_LIVE_INTERVAL || 60);
+// 演示实例必须关掉后台感知：它会从真实解密库重建，把虚构数据覆盖掉
+const LIVE_OFF = process.env.WX_LIVE === '0';
 const WEB = path.join(paths.PROJECT, 'web');
 const DATA = paths.DATA;
 
@@ -263,7 +265,12 @@ const routes = {
 
   'GET /api/status': () => {
     const st = require('../wxkey/wxmac').status();
-    return Object.assign({}, st, { live: sync.readState(), config: config.load(), server: { startedAt: STARTED, port: PORT, liveInterval: LIVE_INTERVAL } });
+    return Object.assign({}, st, {
+      live: sync.readState(), config: config.load(),
+      platform: process.platform,
+      capabilities: { keyCapture: process.platform === 'darwin', computerUse: process.platform === 'darwin' },
+      server: { startedAt: STARTED, port: PORT, liveInterval: LIVE_OFF ? 0 : LIVE_INTERVAL },
+    });
   },
 
   'GET /api/overview': () => paths.readJson(path.join(DATA, 'wechat.json'), { empty: true }),
@@ -829,6 +836,7 @@ const server = http.createServer((req, res) => {
 /* 后台感知 worker */
 let timer = null;
 function startWorker() {
+  if (LIVE_OFF) return;
   const run = () => {
     try {
       const out = sync.tick({ quiet: true });
@@ -847,7 +855,7 @@ function startWorker() {
 
 function main() {
   server.listen(PORT, HOST, () => {
-    console.log(JSON.stringify({ listening: `http://${HOST}:${PORT}`, liveInterval: LIVE_INTERVAL, web: WEB }));
+    console.log(JSON.stringify({ listening: `http://${HOST}:${PORT}`, liveInterval: LIVE_OFF ? 0 : LIVE_INTERVAL, web: WEB }));
     if (fs.existsSync(path.join(DATA, 'wechat.sqlite'))) startWorker();
   });
 }

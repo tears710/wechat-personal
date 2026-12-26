@@ -91,7 +91,7 @@ const S = {
   repConf: '', repStatus: '',
   step: 0, job: null, doctor: null, settingsSection: 'service',
   graphView: 'graph', relKind: 'group', relQuery: '',
-  sesAll: false, taxTab: 'cat', taxonomy: null, psGroup: null,
+  sesAll: false, taxTab: 'cat', taxonomy: null, psGroup: null, platform: '', caps: {},
   g: null, gctl: null, onto: null, ontoStats: null, gFullHome: null, gLegendOff: localStorage.getItem('wx.gLegendOff') === '1',
   panelOff: localStorage.getItem('wx.panelOff') === '1',
   asideOff: localStorage.getItem('wx.asideOff') === '1',
@@ -1940,6 +1940,7 @@ node bin/wx persona-fact --text "我负责银企直联对接" --pin</div>
 /* --------------------------------- 设置 --------------------------------- */
 async function tabSettings(panel, body) {
   const st = await api('/api/status');
+  S.platform = st.platform; S.caps = st.capabilities || {};
   const cfg = st.config || {};
   const snd = await api('/api/send/queue');
   const tokens = (await api('/api/auth/tokens')).tokens || [];
@@ -2221,6 +2222,7 @@ node bin/wx export --type messages --out ./out.csv</div>
     html = `
       <div class="section"><h2>自动回复</h2>
         <p class="desc">结构参照 agent-twins：全局闸门 + 按会话覆盖，缺省字段继承全局。干跑只记录不真发。</p>
+        ${S.caps && S.caps.computerUse === false ? `<div class="banner" style="margin-bottom:12px">当前系统（${esc(S.platform || '')}）不支持自动填草稿——它依赖 macOS 辅助功能与 Vision OCR。回复建议、闸门配置与审计照常可用，草稿手动复制即可。</div>` : ''}
         <div class="card" style="padding:4px 16px;margin-bottom:12px">
           <div class="checkline">${icon('Send', 15)}<span>全局模式</span><span class="sp"></span>
             ${ddHtml('rcMode', [['off', '关闭（只出草稿）'], ['confirm', '需人工确认'], ['auto', '自动']].map(([v, l]) => ({ v, label: l })), rc.mode, { sm: true, style: 'width:170px' })}</div>

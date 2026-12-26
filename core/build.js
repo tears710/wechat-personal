@@ -168,12 +168,13 @@ function buildSnapshot(model, ontology, suggestions) {
   };
 }
 
-function build({ quiet } = {}) {
+function build({ quiet, model: given } = {}) {
   const t0 = Date.now();
   const log = (...a) => { if (!quiet) console.log(...a); };
 
-  log('· 抽取解密库 …');
-  const model = extract();
+  // 传入 model 时跳过抽取：演示夹具与测试用同一条构建链路，不另写一套
+  const model = given || extract();
+  if (!given) log('· 抽取解密库 …');
   log(`  ${model.stats.messages} 条消息 / ${model.stats.chats} 会话 / ${model.stats.contacts} 联系人`);
 
   log('· 构建个人本体 …');

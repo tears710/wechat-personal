@@ -30,6 +30,17 @@
 | 入口 | Web 控制台、MCP Server、CLI——同一份数据、同一套令牌。 |
 | 桌面 | Rust + Tauri 壳；启动时拉起本地服务，退出时回收。 |
 
+## 截图与使用说明
+
+截图全部来自**虚构演示数据**（`npm run demo`），不含任何真实账号或对话。
+
+| | |
+| --- | --- |
+| ![概览](docs/screenshots/01-overview.png) | ![图谱](docs/screenshots/09-graph.png) |
+| ![渠道](docs/screenshots/03-chats-official.png) | ![模型](docs/screenshots/12-models.png) |
+
+完整说明：[docs/USAGE.md](docs/USAGE.md)。架构图：[docs/architecture](docs/architecture)。
+
 ## 快速开始
 
 环境要求：macOS 13+、Node >= 22、Xcode 命令行工具、微信桌面端 4.x。

@@ -1,0 +1,41 @@
+name: desktop
+
+on:
+  push:
+    branches: [main]
+    paths: ['desktop/**', '.github/workflows/desktop.yml']
+  pull_request:
+    paths: ['desktop/**']
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - name: Build shell
+        working-directory: desktop
+        run: cargo build --release
+      - name: Pack portable
+        shell: powershell
+        run: ./desktop/pack.ps1
+      - name: Smoke — shell reports platform and bundled payload
+        shell: powershell
+        run: |
+          $exe = Get-ChildItem -Path dist -Recurse -Filter 'wechat-personal-desktop.exe' | Select-Object -First 1
+          if (-not $exe) { throw '找不到 exe' }
+          $app = Join-Path $exe.DirectoryName 'app\live\server.js'
+          if (-not (Test-Path $app)) { throw '随包服务代码缺失' }
+          node --check $app
+          Write-Host "OK: $($exe.FullName)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wechat-personal-win-x64
+          path: dist/*win-x64.zip

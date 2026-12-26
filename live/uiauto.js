@@ -13,10 +13,17 @@ const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
 const paths = require('../wxkey/paths');
 
+/** ComputerUse 走 macOS 的 screencapture / Vision / CGEvent，其他平台直接说清楚 */
+function requireMacos() {
+  if (process.platform === 'darwin') return;
+  throw new Error('自动填草稿依赖 macOS 辅助功能与 Vision OCR，当前平台 ' + process.platform + ' 不支持。回复建议仍可用，手动复制即可。');
+}
+
 const OCR_BIN = path.join(paths.PROJECT, 'tools', 'ocr');
 const CLICK_BIN = path.join(paths.PROJECT, 'tools', 'click');
 
 function ensureBuilt(bin, name) {
+  requireMacos();
   if (fs.existsSync(bin)) return;
   const r = spawnSync('swiftc', ['-O', '-o', bin, bin + '.swift'], { encoding: 'utf8' });
   if (r.status !== 0) throw new Error('编译 ' + name + ' 失败（需要 Xcode Command Line Tools）：' + (r.stderr || '').slice(0, 200));
@@ -168,6 +175,7 @@ function frontmost() {
 
 /** 按键必须发给微信：先确认它在最前，抢不回来就报错而不是乱发 */
 function ensureFront(tries = 6) {
+  requireMacos();
   for (let i = 0; i < tries; i++) {
     if (frontmost() === 'WeChat') return true;
     osa('tell application "WeChat" to activate');
@@ -259,6 +267,7 @@ function pressSend() {
 
 /** 打开会话并把草稿填进输入框，不发送——最后一下回车留给人 */
 function openAndFill(name, text) {
+  requireMacos();
   const opened = openChat(name);
   if (!opened.ok) return { ok: false, reason: opened.reason || 'open_failed', shot: opened.verifyShot || opened.shot };
   typeDraft(text);

@@ -3,10 +3,17 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::net::TcpStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+// Windows 上从 GUI 进程起 node 会闪一个控制台窗口，用这个标志压掉
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 use tauri::{Manager, RunEvent};
 
@@ -15,15 +22,34 @@ const URL: &str = "http://127.0.0.1:8788";
 
 struct ServerChild(Mutex<Option<Child>>);
 
+/// 运行期定位服务代码：显式覆盖 → 随包携带的 app/ → 开发期仓库根。
+/// 编译期路径只在开发机上成立，打包后必须按可执行文件位置找，否则换台机器就打不开。
 fn project_dir() -> PathBuf {
-    // 开发期用仓库根；打包后可用 WX_PROJECT 覆盖
     if let Ok(p) = std::env::var("WX_PROJECT") {
         return PathBuf::from(p);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let candidates = [
+                dir.join("app"),                        // Windows 便携包 / Linux
+                dir.join("resources").join("app"),      // tauri NSIS / MSI 资源目录
+                dir.join("../Resources/app"),           // macOS .app
+            ];
+            for c in candidates {
+                if c.join("live").join("server.js").exists() {
+                    return c.canonicalize().unwrap_or(c);
+                }
+            }
+        }
     }
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn has_server(dir: &Path) -> bool {
+    dir.join("live").join("server.js").exists()
 }
 
 fn node_bin() -> String {
@@ -36,18 +62,26 @@ fn listening() -> bool {
 
 fn spawn_server() -> Option<Child> {
     let dir = project_dir();
-    let script = dir.join("live").join("server.js");
-    if !script.exists() {
-        eprintln!("找不到服务脚本：{}", script.display());
+    if !has_server(&dir) {
+        eprintln!("找不到服务脚本：{}", dir.join("live").join("server.js").display());
         return None;
     }
-    Command::new(node_bin())
-        .arg(&script)
+    let script = dir.join("live").join("server.js");
+    let mut cmd = Command::new(node_bin());
+    cmd.arg(&script)
         .current_dir(&dir)
+        .env("WX_PROJECT", &dir)
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    match cmd.spawn() {
+        Ok(child) => Some(child),
+        Err(e) => {
+            eprintln!("起本地服务失败（需要 Node >= 22 在 PATH 里，或用 WX_NODE 指定）：{e}");
+            None
+        }
+    }
 }
 
 fn wait_ready(timeout: Duration) -> bool {
@@ -63,10 +97,14 @@ fn wait_ready(timeout: Duration) -> bool {
 
 #[tauri::command]
 fn server_status() -> serde_json::Value {
+    let dir = project_dir();
     serde_json::json!({
         "url": URL,
         "running": listening(),
-        "project": project_dir().display().to_string(),
+        "project": dir.display().to_string(),
+        "bundled": has_server(&dir),
+        "platform": std::env::consts::OS,
+        "keyCaptureSupported": cfg!(target_os = "macos"),
     })
 }
 
