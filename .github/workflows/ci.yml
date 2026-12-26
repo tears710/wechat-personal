@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   # 纯 Node 的部分放 Linux，排队短、反馈快
@@ -20,8 +21,10 @@ jobs:
       - name: SQLCipher page round trip
         run: node wxkey/sqlcipher4.js selftest
 
-  # lldb 捕获链和 Tauri 只能在 macOS 上验；macOS runner 排队久，不阻塞前者
+  # lldb 捕获链和 Tauri 只能在 macOS 上验。该账号的 macOS runner 排队常常几十分钟不落地，
+  # 所以只在手动触发时跑，push/PR 只跑上面那份可移植检查，避免整条流水线一直挂着。
   macos:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-13
     continue-on-error: true
     steps:
