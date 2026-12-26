@@ -4,6 +4,10 @@ import { AbsoluteFill, Img, interpolate, staticFile, useCurrentFrame, Easing } f
 export type CamKey = {
   frame: number;
   cx: number;
+  /** 可选：直接键「画面左边界在页面里的 x」。给了 left（两个端点都给）时，
+   *  cx 每帧由 left + 960/zoom 现算，而不是插值 cx——否则 cx 与 zoom 独立插值
+   *  会让左边界在运动中途漂移，端点合规而过程违规。 */
+  left?: number;
   cy: number;
   zoom: number;
   rotX?: number; // deg, tilt about the horizontal axis (positive = top leans away, like looking at a table)
@@ -50,9 +54,11 @@ export const PageCam: React.FC<{
   const t = a.frame === b.frame ? 1 : interpolate(frame, [a.frame, b.frame], [0, 1], {
     extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease,
   });
-  const cx = lerp(a.cx, b.cx, t);
-  const cy = lerp(a.cy, b.cy, t);
   const zoom = lerp(a.zoom, b.zoom, t);
+  const cx = (a.left !== undefined && b.left !== undefined)
+    ? lerp(a.left, b.left, t) + 960 / zoom
+    : lerp(a.cx, b.cx, t);
+  const cy = lerp(a.cy, b.cy, t);
 
   const filters: string[] = [];
   if (blur > 0) filters.push(`blur(${blur}px)`);
