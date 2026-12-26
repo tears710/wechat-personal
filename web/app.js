@@ -1,0 +1,2254 @@
+'use strict';
+/* 个人数据台 · 前端（Multica 设计体系，接真实本地接口） */
+
+const $ = (s, r) => (r || document).querySelector(s);
+const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+const root = $('#root');
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = (n) => String(n).padStart(2, '0');
+const DAY = 86400;
+const WEEK = '日一二三四五六';
+
+function fmtTime(ts, withDate) {
+  if (!ts) return '';
+  const d = new Date(ts * 1000), now = new Date();
+  if (d.toDateString() === now.toDateString() && withDate !== true) return pad(d.getHours()) + ':' + pad(d.getMinutes());
+  const y = d.getFullYear() === now.getFullYear() ? '' : d.getFullYear() + '-';
+  return y + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+}
+function rel(ts) {
+  if (!ts) return '—';
+  const diff = Math.floor(Date.now() / 1000) - ts;
+  if (diff < 3600) return Math.max(1, Math.floor(diff / 60)) + ' 分钟前';
+  if (diff < DAY) return Math.floor(diff / 3600) + ' 小时前';
+  if (diff < 30 * DAY) return Math.floor(diff / DAY) + ' 天前';
+  return fmtTime(ts, true);
+}
+function dayKey(ts) { const d = new Date(ts * 1000); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+function dayLabel(ts) {
+  const d = new Date(ts * 1000), now = new Date();
+  const same = (a, b) => a.toDateString() === b.toDateString();
+  if (same(d, now)) return '今天';
+  if (same(d, new Date(now.getTime() - DAY * 1000))) return '昨天';
+  const y = d.getFullYear() === now.getFullYear() ? '' : d.getFullYear() + '-';
+  return y + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' 周' + WEEK[d.getDay()];
+}
+function highlight(text, q) {
+  const t = String(text || '');
+  if (!q) return esc(t);
+  const i = t.toLowerCase().indexOf(String(q).toLowerCase());
+  if (i < 0) return esc(t);
+  return esc(t.slice(0, i)) + '<mark class="hl">' + esc(t.slice(i, i + q.length)) + '</mark>' + esc(t.slice(i + q.length));
+}
+/** 品牌标记：对话气泡 + 关系节点，与桌面图标同一套几何 */
+function markSvg(px) {
+  const s = px || 18;
+  return `<svg width="${s}" height="${s}" viewBox="0 0 64 64" aria-hidden="true" style="display:block">
+    <path d="M18 42 L18 53 L30 43 Z" fill="currentColor"/>
+    <rect x="10" y="13" width="44" height="32" rx="11" fill="currentColor"/>
+    <path d="M32 31 L22 26 M32 31 L43 25" stroke="#17171A" stroke-width="2.6" stroke-linecap="round" fill="none"/>
+    <circle cx="22" cy="26" r="3.6" fill="#17171A"/><circle cx="43" cy="25" r="3.6" fill="#17171A"/>
+    <circle cx="32" cy="31" r="5.6" fill="#2F6BE4"/></svg>`;
+}
+
+function avatar(u, name, size, round) {
+  const n = encodeURIComponent(name || '');
+  return `<img class="avatar avatar-${size || 28}${round ? ' avatar-round' : ''}" src="/api/avatar?u=${encodeURIComponent(u || '')}&n=${n}" alt="" loading="lazy">`;
+}
+function stars(n) {
+  return '★'.repeat(n || 0) + '<span class="faint">' + '☆'.repeat(3 - (n || 0)) + '</span>';
+}
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2200);
+}
+function toCsv(rows) {
+  if (!rows.length) return '';
+  const cols = Object.keys(rows[0]);
+  const q = (v) => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  return '\uFEFF' + [cols.join(','), ...rows.map(r => cols.map(c => q(r[c])).join(','))].join('\n');
+}
+function download(name, text) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
+  a.download = name; a.click(); URL.revokeObjectURL(a.href);
+}
+
+const S = {
+  route: 'loading', tab: 'overview', chat: null, snap: null, detail: null,
+  dark: localStorage.getItem('wx.theme') === 'dark',
+  cfg: null, auth: null, newToken: null,
+  chatQuery: '', chatCat: '', chatType: '', chatTag: '', chatStatus: '', msgQuery: '',
+  sel: new Set(),
+  ctQuery: '', ctRel: '', ctTag: '', ctSort: 'msgs', ctOrder: 'desc', ctOffset: 0, ctSel: new Set(),
+  repConf: '', repStatus: '',
+  step: 0, job: null, doctor: null, settingsSection: 'service',
+  graphView: 'graph', relKind: 'group', relQuery: '',
+  panelOff: localStorage.getItem('wx.panelOff') === '1',
+  asideOff: localStorage.getItem('wx.asideOff') === '1',
+  needStatus: 'pending', needCat: '',
+};
+
+async function api(path, opts) {
+  const r = await fetch(path, Object.assign({ headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin' }, opts || {}));
+  if (r.status === 401) { S.route = 'login'; render(); throw new Error('需要登录'); }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || (path + ' ' + r.status));
+  return data;
+}
+
+/* ------------------------------ 下拉与搜索组件 ------------------------------ */
+function ddHtml(id, items, value, opts) {
+  const o = opts || {};
+  const cur = items.find(i => String(i.v) === String(value)) || items[0] || { label: '' };
+  return `<div class="dd ${o.sm ? 'dd-sm' : ''}" id="${id}" data-value="${esc(value == null ? '' : value)}" style="${o.style || ''}">
+    <button type="button" class="dd-btn" aria-haspopup="listbox" aria-expanded="false">
+      <span class="dd-label">${esc(cur.label)}</span>${icon('ChevronDown', 14)}
+    </button>
+    <div class="dd-menu" role="listbox" hidden>
+      ${items.map(i => `<button type="button" class="dd-opt" role="option" data-v="${esc(i.v)}" aria-selected="${String(i.v) === String(value)}">
+        ${icon('Check', 14)}<span>${esc(i.label)}</span><span class="sp"></span>${i.n != null ? `<span class="n">${i.n}</span>` : ''}</button>`).join('')}
+    </div></div>`;
+}
+function bindDd(id, onChange) {
+  const box = document.getElementById(id);
+  if (!box) return;
+  const btn = box.querySelector('.dd-btn'), menu = box.querySelector('.dd-menu');
+  btn.onclick = (e) => {
+    e.stopPropagation();
+    const willOpen = menu.hidden;
+    closeAllDd();
+    if (willOpen) {
+      menu.hidden = false;
+      btn.setAttribute('aria-expanded', 'true');
+      const r = btn.getBoundingClientRect();
+      menu.classList.toggle('up', window.innerHeight - r.bottom < 300);
+    }
+  };
+  menu.querySelectorAll('.dd-opt').forEach(opt => opt.onclick = () => {
+    const v = opt.dataset.v;
+    box.dataset.value = v;
+    box.querySelector('.dd-label').textContent = opt.querySelector('span').textContent;
+    menu.querySelectorAll('.dd-opt').forEach(x => x.setAttribute('aria-selected', String(x === opt)));
+    closeAllDd();
+    onChange(v);
+  });
+}
+function closeAllDd() {
+  $$('.dd-menu').forEach(m => m.hidden = true);
+  $$('.dd-btn').forEach(b => b.setAttribute('aria-expanded', 'false'));
+}
+document.addEventListener('click', closeAllDd);
+
+function searchHtml(id, value, placeholder, opts) {
+  const o = opts || {};
+  return `<div class="search ${o.sm ? 'search-sm' : ''}" style="${o.style || ''}">
+    <span class="search-ic">${icon('Search', 14)}</span>
+    <input id="${id}" type="text" value="${esc(value || '')}" placeholder="${esc(placeholder)}" aria-label="${esc(placeholder)}" autocomplete="off">
+    <button class="search-x" ${value ? '' : 'hidden'} aria-label="清除">${icon('X', 12)}</button>
+  </div>`;
+}
+function bindSearch(id, onInput, delay) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const wrap = el.closest('.search'), x = wrap.querySelector('.search-x');
+  let t = null;
+  el.oninput = () => { x.hidden = !el.value; clearTimeout(t); t = setTimeout(() => onInput(el.value), delay == null ? 220 : delay); };
+  el.onkeydown = (e) => { if (e.key === 'Escape') { el.value = ''; x.hidden = true; onInput(''); } };
+  x.onclick = () => { el.value = ''; x.hidden = true; el.focus(); onInput(''); };
+}
+
+/* ------------------------------ 侧栏分组收起 ------------------------------ */
+const collapsed = new Set(JSON.parse(localStorage.getItem('wx.collapsed') || '[]'));
+function paintGroups(scope) {
+  $$('.navgroup', scope || root).forEach(h => {
+    if (h.dataset.bound) return;
+    h.dataset.bound = '1';
+    const key = h.textContent.trim();
+    const items = [];
+    let n = h.nextElementSibling;
+    while (n && !n.classList.contains('navgroup')) { items.push(n); n = n.nextElementSibling; }
+    h.style.cursor = 'pointer';
+    h.style.display = 'flex';
+    h.style.alignItems = 'center';
+    h.insertAdjacentHTML('beforeend', '<span style="flex:1"></span>' + icon('ChevronDown', 12));
+    const apply = () => {
+      const off = collapsed.has(key);
+      items.forEach(x => x.style.display = off ? 'none' : '');
+      const ic = h.querySelector('svg');
+      if (ic) ic.style.transform = off ? 'rotate(-90deg)' : '';
+    };
+    h.onclick = () => {
+      if (collapsed.has(key)) collapsed.delete(key); else collapsed.add(key);
+      localStorage.setItem('wx.collapsed', JSON.stringify([...collapsed]));
+      apply();
+    };
+    apply();
+  });
+}
+
+/* --------------------------------- 通用块 -------------------------------- */
+function skeleton(kind) {
+  const line = (w) => `<div class="sk sk-line ${w}"></div>`;
+  if (kind === 'list') return `<div class="card" style="padding:16px">${line('w40')}${Array.from({ length: 6 }, () => '<div class="sk sk-row"></div>').join('')}</div>`;
+  return `<div class="kpis">${Array.from({ length: 4 }, () => `<div class="kpi"><div class="sk sk-num"></div>${line('w60')}</div>`).join('')}</div>
+    <div class="card" style="padding:16px;margin-top:16px">${line('w40')}${Array.from({ length: 4 }, () => '<div class="sk sk-row"></div>').join('')}</div>`;
+}
+function stateBlock({ title, desc, actions, err }) {
+  return `<div class="state ${err ? 'err' : ''}"><b>${esc(title)}</b><p>${esc(desc || '')}</p>
+    ${actions && actions.length ? `<div class="acts">${actions.map(a => `<button class="btn ${a.primary ? 'btn-primary' : ''}" data-act="${a.id}">${esc(a.label)}</button>`).join('')}</div>` : ''}</div>`;
+}
+function bindActs(map, scope) {
+  $$('[data-act]', scope || root).forEach(b => { const fn = map[b.dataset.act]; if (fn) b.onclick = fn; });
+}
+
+/* --------------------------------- 登录 --------------------------------- */
+function viewLogin(msg) {
+  root.innerHTML = `
+    <div class="auth-wrap">
+      <div class="card auth-card">
+        <div class="auth-brand">
+          <span class="mark">${markSvg(18)}</span>
+          <div><div class="title-sm">个人数据台</div><div class="caption muted">微信本地 · 零外传</div></div>
+        </div>
+        <h1 class="display-sm" style="margin:0 0 6px">登录</h1>
+        <p class="label muted" style="margin:0 0 20px">服务只监听 127.0.0.1，凭据在本机校验，不出机器。</p>
+        <form id="f" style="display:flex;flex-direction:column;gap:14px">
+          <div class="field">
+            <label for="pw">密码</label>
+            <input class="input" id="pw" type="password" autocomplete="current-password" placeholder="本机密码" autofocus>
+            ${msg ? `<span class="hint" style="color:var(--destructive)">${esc(msg)}</span>` : ''}
+          </div>
+          <button class="btn btn-primary btn-lg" type="submit">${icon('ArrowRight', 16)} 登录</button>
+        </form>
+        <hr class="divider" style="margin:20px 0 14px">
+        <div class="caption muted" style="display:flex;justify-content:space-between;align-items:center">
+          <span>还没有数据？</span>
+          <button class="btn btn-sm btn-ghost" id="toSetup">开始初始化 ${icon('ChevronRight', 14)}</button>
+        </div>
+      </div>
+    </div>`;
+  $('#f').onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector('button');
+    btn.disabled = true; btn.innerHTML = icon('Loader', 16) + ' 登录中…';
+    try {
+      const r = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ password: $('#pw').value }) });
+      if (!r.ok) { viewLogin(r.error || '登录失败'); return; }
+      await boot();
+    } catch (err) { viewLogin(err.message); }
+  };
+  $('#toSetup').onclick = () => { S.route = 'setup'; S.step = 0; render(); };
+}
+
+/* -------------------------------- 初始化 -------------------------------- */
+const STEPS = [
+  { t: '环境自检', d: '微信版本 / SIP / 工具链' },
+  { t: '取密钥', d: '克隆容器 · 断点采集' },
+  { t: '解密导入', d: '建索引与个人本体' },
+  { t: '完成', d: '设置密码并进入' },
+];
+
+async function viewSetup() {
+  const st = await api('/api/setup/status');
+  S.setupStatus = st;
+  if (st.hasData && !st.initialized && S.step < 3) S.step = 3;
+  const s = S.step;
+  root.innerHTML = `
+    <div class="setup">
+      <div class="steps">
+        <div class="auth-brand" style="padding:0 8px 16px">
+          <span class="mark">${markSvg(18)}</span>
+          <div><div class="title-sm">初始化</div><div class="caption muted">约 5 分钟</div></div>
+        </div>
+        ${STEPS.map((x, i) => `
+          <div class="step ${i < s ? 'done' : ''} ${i === s ? 'on' : ''}">
+            <span class="dot">${i < s ? icon('Check', 12) : i + 1}</span>
+            <div><div class="st">${x.t}</div><div class="sd">${x.d}</div></div>
+          </div>`).join('')}
+        <div style="padding:16px 8px 0">
+          <button class="btn btn-sm btn-ghost" id="backLogin">${icon('ArrowLeft', 14)} 返回登录</button>
+        </div>
+      </div>
+      <div class="page" style="margin:8px">
+        <div class="page-head">
+          <div class="crumb">${icon('Database', 15)} 初始化 · 第 ${s + 1} / 4 步</div>
+          <div class="sp"></div><span class="caption muted">全程本机，不上传</span>
+        </div>
+        <div class="page-body"><div class="content narrow">${await setupBody(s, st)}</div></div>
+        <div class="page-head" style="border-bottom:0;border-top:1px solid var(--surface-border)">
+          <button class="btn" id="prev" ${s === 0 ? 'disabled' : ''}>${icon('ArrowLeft', 15)} 上一步</button>
+          <div class="sp"></div><div>${setupActs(s, st)}</div>
+        </div>
+      </div>
+    </div>`;
+  $('#backLogin').onclick = () => { S.route = 'login'; render(); };
+  $('#prev').onclick = () => { S.step = Math.max(0, S.step - 1); render(); };
+  bindSetup();
+}
+
+async function setupBody(s, st) {
+  if (s === 0) {
+    if (!S.doctor) S.doctor = await api('/api/setup/doctor', { method: 'POST' });
+    const d = S.doctor;
+    return `<div class="section">
+      <h2>先确认这台机器能取到密钥</h2>
+      <p class="desc">微信 4.x 的库是 SQLCipher 加密的，密钥只在内存里。下面每一项都要通过。</p>
+      <div class="card" style="padding:4px 16px">
+        ${d.checks.map(c => `<div class="checkline">${icon(c.ok ? 'CheckCircle' : 'AlertCircle', 16)}
+          <span>${esc(c.name)}</span><span class="sp"></span>
+          <span class="muted caption">${esc(c.detail)}</span>
+          <span class="chip ${c.ok ? 'success' : 'danger'}">${c.ok ? '通过' : '未通过'}</span></div>`).join('')}
+      </div>
+      ${d.warnings && d.warnings.length ? `<div class="banner" style="margin-top:12px">${d.warnings.map(esc).join('；')}</div>` : ''}
+    </div>`;
+  }
+  if (s === 1) {
+    const job = S.job;
+    const pct = job ? Math.round(job.done / job.total * 100) : (st.keys ? 100 : 0);
+    return `<div class="section">
+      <h2>采集密钥</h2>
+      <p class="desc">会先退出微信，把容器克隆一份，只让重签副本跑在克隆上；原容器全程只读。</p>
+      <div class="card" style="padding:14px 16px;margin-bottom:16px;border-color:color-mix(in oklab, var(--warning) 35%, transparent)">
+        <div style="display:flex;gap:10px">${icon('AlertTriangle', 18)}
+          <div><div class="label" style="font-weight:600">这一步会打断微信约 3–5 分钟</div>
+          <div class="caption muted" style="margin-top:2px">期间收不到消息；结束后自动恢复原容器并重启微信。若副本要求登录，需要你扫码一次。</div></div>
+        </div>
+      </div>
+      <div class="card" style="padding:16px">
+        <div style="display:flex;justify-content:space-between;margin-bottom:8px">
+          <span class="label">进度</span>
+          <span class="mono muted caption">${job ? `${job.done}/${job.total} · ${job.current || ''}` : (st.keys ? `已解锁 ${st.keys.dbs} 个库` : '尚未开始')}</span>
+        </div>
+        <div class="progress"><i style="width:${pct}%"></i></div>
+        ${job && job.log.length ? `<div class="card mono caption" style="margin-top:12px;padding:10px 12px;background:var(--surface-hover);max-height:180px;overflow:auto;white-space:pre-wrap">${job.log.slice(-12).map(esc).join('\n')}</div>` : ''}
+        ${job && job.status === 'failed' ? `<div class="banner" style="margin-top:12px">失败：${esc(job.error || '')}（已尝试回滚容器）</div>` : ''}
+      </div>
+    </div>`;
+  }
+  if (s === 2) {
+    const job = S.job;
+    const pct = job ? Math.round(job.done / job.total * 100) : (st.hasData ? 100 : 0);
+    return `<div class="section">
+      <h2>解密并建立索引</h2>
+      <p class="desc">逐页解密成标准 SQLite，再抽取消息、联系人、会话，构建个人本体。</p>
+      <div class="card" style="padding:16px;margin-bottom:16px">
+        <div style="display:flex;justify-content:space-between;margin-bottom:8px">
+          <span class="label">导入进度</span><span class="mono muted caption">${pct}%</span>
+        </div>
+        <div class="progress"><i style="width:${pct}%"></i></div>
+        ${job && job.log.length ? `<div class="card mono caption" style="margin-top:12px;padding:10px 12px;background:var(--surface-hover);max-height:180px;overflow:auto;white-space:pre-wrap">${job.log.slice(-12).map(esc).join('\n')}</div>` : ''}
+        ${job && job.status === 'failed' ? `<div class="banner" style="margin-top:12px">失败：${esc(job.error || '')}</div>` : ''}
+      </div>
+      <div class="card" style="padding:4px 16px">
+        <div class="checkline">${icon('Database', 15)}<span>解密产物</span><span class="sp"></span>
+          <span class="muted caption">${st.decrypted.files} 个文件 · ${(st.decrypted.bytes / 1048576).toFixed(1)} MB</span>
+          <span class="chip ${st.decrypted.files ? 'success' : ''}">${st.decrypted.files ? '已就绪' : '等待'}</span></div>
+        <div class="checkline">${icon('Network', 15)}<span>索引与本体</span><span class="sp"></span>
+          <span class="muted caption">${st.hasData ? '已构建' : '等待'}</span>
+          <span class="chip ${st.hasData ? 'success' : ''}">${st.hasData ? '完成' : '等待'}</span></div>
+      </div>
+    </div>`;
+  }
+  const s2 = st.stats || {};
+  return `<div class="section">
+    <h2>数据已就位</h2>
+    <p class="desc">最后设一个本机密码。之后打开工作台需要登录；MCP / CLI 用单独的访问令牌。</p>
+    <div class="kpis" style="margin-bottom:20px">
+      ${[['消息', s2.messages], ['会话', s2.chats], ['联系人', s2.contacts], ['本体节点', s2.nodes]].map(([k, v]) =>
+        `<div class="kpi"><div class="k">${k}</div><div class="v">${(v || 0).toLocaleString()}</div></div>`).join('')}
+    </div>
+    <div class="card" style="padding:16px;display:flex;flex-direction:column;gap:14px;max-width:440px">
+      <div class="field"><label for="np">设置密码</label><input class="input" id="np" type="password" placeholder="至少 8 位"></div>
+      <div class="field"><label for="np2">确认密码</label><input class="input" id="np2" type="password"></div>
+      <div class="caption muted">同时生成 MCP / CLI 访问令牌，可在设置里轮换。</div>
+    </div>
+  </div>`;
+}
+
+function setupActs(s, st) {
+  if (s === 0) return `<button class="btn btn-primary" data-act="next">继续 ${icon('ArrowRight', 15)}</button>`;
+  if (s === 1) {
+    if (S.job && S.job.status === 'running') return `<button class="btn" disabled>${icon('Loader', 15)} 进行中…</button>`;
+    if (st.keys || (S.job && S.job.status === 'done')) return `<button class="btn btn-primary" data-act="next">继续 ${icon('ArrowRight', 15)}</button>`;
+    return `<button class="btn btn-primary" data-act="runCapture">${icon('KeyRound', 15)} 开始采集</button>`;
+  }
+  if (s === 2) {
+    if (S.job && S.job.status === 'running') return `<button class="btn" disabled>${icon('Loader', 15)} 进行中…</button>`;
+    if (st.hasData) return `<button class="btn btn-primary" data-act="next">继续 ${icon('ArrowRight', 15)}</button>`;
+    return `<button class="btn btn-primary" data-act="runImport">${icon('Download', 15)} 开始导入</button>`;
+  }
+  return `<button class="btn btn-primary btn-lg" data-act="finish">${icon('Check', 15)} 进入工作台</button>`;
+}
+
+let pollTimer = null;
+function bindSetup() {
+  bindActs({
+    next: () => { S.step = Math.min(3, S.step + 1); S.job = null; render(); },
+    runCapture: async () => { await api('/api/setup/run', { method: 'POST', body: JSON.stringify({ step: 'capture' }) }); pollJob(); },
+    runImport: async () => { await api('/api/setup/run', { method: 'POST', body: JSON.stringify({ step: 'import' }) }); pollJob(); },
+    finish: async () => {
+      const a = $('#np').value, b = $('#np2').value;
+      if (a.length < 8) return toast('密码至少 8 位');
+      if (a !== b) return toast('两次输入不一致');
+      const r = await api('/api/setup/finish', { method: 'POST', body: JSON.stringify({ password: a }) });
+      S.newToken = r.token;
+      await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ password: a }) });
+      await boot();
+      toast('初始化完成，令牌已生成（设置里可复制）');
+    },
+  });
+}
+
+async function pollJob() {
+  clearInterval(pollTimer);
+  const tick = async () => {
+    const r = await api('/api/setup/job');
+    S.job = r.job;
+    if (S.route !== 'setup') { clearInterval(pollTimer); return; }
+    await viewSetup();
+    if (r.job && r.job.status !== 'running') {
+      clearInterval(pollTimer);
+      toast(r.job.status === 'done' ? '这一步完成了' : ('失败：' + (r.job.error || '')));
+    }
+  };
+  await tick();
+  pollTimer = setInterval(tick, 1500);
+}
+
+/* -------------------------------- 工作台 -------------------------------- */
+const TABS = [
+  { id: 'overview', name: '概览', icon: 'LayoutDashboard' },
+  { id: 'need', name: '需要我', icon: 'Inbox' },
+  { id: 'chats', name: '会话', icon: 'MessageSquare' },
+  { id: 'contacts', name: '通讯录', icon: 'Users' },
+  { id: 'replies', name: '回复', icon: 'Sparkles' },
+  { id: 'graph', name: '本体', icon: 'Network' },
+  { id: 'settings', name: '设置', icon: 'Settings' },
+];
+
+async function viewApp() {
+  const tab = TABS.find(t => t.id === S.tab) || TABS[0];
+  root.innerHTML = `
+    <div class="app ${S.panelOff ? 'panel-off' : ''} ${S.asideOff ? 'aside-off' : ''}" id="appShell">
+      <nav class="rail" aria-label="主导航">
+        <span class="mark">${markSvg(18)}</span>
+        ${TABS.map(t => `<button data-tab="${t.id}" class="${t.id === S.tab ? 'on' : ''}" title="${t.name}" aria-label="${t.name}">${icon(t.icon, 18)}</button>`).join('')}
+        <span class="sp"></span>
+        <button id="themeBtn" title="切换主题" aria-label="切换主题">${icon(S.dark ? 'Sun' : 'Moon', 18)}</button>
+        <button id="logoutBtn" title="退出登录" aria-label="退出登录">${icon('LogOut', 18)}</button>
+      </nav>
+      <div class="panel" id="panel"></div>
+      <div class="page">
+        <div class="page-head">
+          <button class="btn btn-sm btn-icon btn-ghost collapse-btn" id="panelToggle" title="收起/展开侧栏 ⌘\\" aria-label="收起或展开侧栏">${icon('ChevronsUpDown', 15)}</button>
+          <div class="crumb">${icon(tab.icon, 15)} <span style="color:var(--foreground);font-weight:550">${tab.name}</span></div>
+          <div class="sp"></div>
+          <button class="btn btn-sm" id="redactBtn">${icon((S.cfg && S.cfg.redact !== 'off') ? 'EyeOff' : 'Eye', 14)} 脱敏：${{ off: '关', light: '轻', demo: '演示' }[(S.cfg && S.cfg.redact) || 'off']}</button>
+          <span class="chip success" id="liveChip">${icon('Activity', 12)} 实时</span>
+          <button class="btn btn-sm btn-icon" id="searchBtn" title="搜索 ⌘K" aria-label="搜索">${icon('Search', 15)}</button>
+        </div>
+        <div class="page-body" id="pageBody"></div>
+      </div>
+    </div>`;
+  $$('.rail button[data-tab]').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; render(); });
+  $('#themeBtn').onclick = toggleTheme;
+  $('#logoutBtn').onclick = async () => { await api('/api/auth/logout', { method: 'POST' }); S.route = 'login'; render(); };
+  $('#redactBtn').onclick = async () => {
+    const cur = (S.cfg && S.cfg.redact) || 'off';
+    const next = { off: 'light', light: 'demo', demo: 'off' }[cur];
+    S.cfg = (await api('/api/config', { method: 'POST', body: JSON.stringify({ redact: next }) })).config;
+    toast('脱敏：' + { off: '关', light: '轻', demo: '演示' }[next]);
+    render();
+  };
+  $('#searchBtn').onclick = openSearch;
+  $('#panelToggle').onclick = togglePanel;
+  await renderTab();
+}
+
+async function renderTab() {
+  const body = $('#pageBody'), panel = $('#panel');
+  if (!body) return;
+  body.innerHTML = `<div class="content">${skeleton(S.tab === 'chats' ? 'list' : 'kpi')}</div>`;
+  try {
+    if (S.tab === 'overview') await tabOverview(panel, body);
+    else if (S.tab === 'need') await tabNeed(panel, body);
+    else if (S.tab === 'chats') await tabChats(panel, body);
+    else if (S.tab === 'contacts') await tabContacts(panel, body);
+    else if (S.tab === 'replies') await tabReplies(panel, body);
+    else if (S.tab === 'graph') await tabGraph(panel, body);
+    else await tabSettings(panel, body);
+  } catch (e) {
+    panel.innerHTML = '';
+    body.innerHTML = `<div class="content">${stateBlock({ err: true, title: '这一页没加载出来', desc: e.message, actions: [{ id: 'retry', label: '重试', primary: true }] })}</div>`;
+    bindActs({ retry: () => renderTab() }, body);
+  }
+}
+
+/* --------------------------------- 概览 --------------------------------- */
+async function tabOverview(panel, body) {
+  const ins = await api('/api/insights');
+  const snap = await api('/api/overview');
+  S.snap = snap;
+  if (ins.empty || snap.empty) {
+    panel.innerHTML = '';
+    body.innerHTML = `<div class="content">${stateBlock({ title: '还没有数据', desc: '先完成初始化，把本机微信数据导进来。', actions: [{ id: 'setup', label: '去初始化', primary: true }] })}</div>`;
+    bindActs({ setup: () => { S.route = 'setup'; S.step = 0; render(); } }, body);
+    return;
+  }
+  const t = ins.today;
+  const hours = ins.rhythm;
+  const maxH = Math.max(1, ...hours.mine, ...hours.theirs);
+  const waitRow = (w) => `
+    <div class="checkline" style="padding:10px 16px">
+      ${avatar(w.chat, w.chatName, 28)}
+      <div style="min-width:0;flex:1">
+        <div class="label" style="font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(w.chatName)}</div>
+        <div class="caption muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(w.quote)}</div>
+      </div>
+      <span class="chip">${esc(w.kind)}</span>
+      <span class="waited">${Math.round(w.waited / 3600)}h</span>
+      <button class="btn btn-sm" data-goto="${esc(w.chat)}">去回复</button>
+    </div>`;
+
+  panel.innerHTML = `
+    <div class="panel-head"><div class="panel-title"><span class="title-sm">最近会话</span><span class="caption muted">${(snap.chats || []).length}</span></div>
+      ${searchHtml('ovq', '', '搜索会话', { sm: true })}</div>
+    <div class="panel-body" id="ovList">${(snap.chats || []).slice(0, 40).map(chatRow).join('')}</div>`;
+  bindChatRows(panel);
+  bindSearch('ovq', (v) => {
+    const list = (snap.chats || []).filter(c => !v || (c.name || '').includes(v)).slice(0, 40);
+    $('#ovList').innerHTML = list.map(chatRow).join('') || '<div class="state" style="padding:24px"><b>没有匹配</b></div>';
+    bindChatRows($('#ovList'));
+  });
+
+  body.innerHTML = `<div class="content">
+    ${S.cfg && S.cfg.redact !== 'off' ? '<div class="banner">脱敏已开启：页面与导出均为脱敏数据；此模式下禁止自动发送与填充。</div>' : ''}
+    <div class="section">
+      <div class="today">
+        <div><div class="caption muted">需要我处理</div><div class="big">${t.needMe}</div></div>
+        <div class="sep"></div>
+        <div class="metric"><span class="v">${t.unread}</span><span class="k">条未读</span></div>
+        <div class="metric"><span class="v">${t.myMsgs7}</span><span class="k">近 7 天我发出</span></div>
+        <div class="metric"><span class="v">${hours.bestHour}:00</span><span class="k">最佳回复时段</span></div>
+        <span style="flex:1"></span>
+        <button class="btn btn-primary" data-act="goNeed">${icon('Inbox', 15)} 去处理</button>
+      </div>
+    </div>
+
+    <div class="grid2">
+      <div class="section">
+        <h2>谁在等我</h2>
+        <p class="desc">按等待时长排序。超过 48 小时算高优先。</p>
+        <div class="card">${ins.waiting.length ? ins.waiting.map(waitRow).join('')
+          : '<div class="state" style="padding:28px"><b>没有人在等你</b><p>该回的都回了。</p></div>'}</div>
+      </div>
+      <div class="section">
+        <h2>我的注意力去哪了</h2>
+        <p class="desc">近 7 天我发出的 ${ins.attentionTotal} 条消息，按会话分布。</p>
+        <div class="card" style="padding:12px 16px">
+          ${ins.attention.length ? ins.attention.map(a => `
+            <div class="bar-row">
+              ${avatar(a.chat, a.name, 24, !a.isGroup)}
+              <span class="nm">${esc(a.name)}</span>
+              <span class="track"><i style="width:${Math.min(100, a.share)}%"></i></span>
+              <span class="pv">${a.share}%</span>
+            </div>`).join('') : '<div class="caption muted" style="padding:12px 0">近 7 天我没发过消息。</div>'}
+        </div>
+      </div>
+    </div>
+
+    <div class="grid2">
+      <div class="section">
+        <h2>关系温度</h2>
+        <p class="desc">近 7 天对比前 7 天的双向消息量。</p>
+        <div class="card" style="padding:4px 16px">
+          ${ins.warming.map(m => `<div class="checkline">${icon('ArrowUp', 14)}<span>${esc(m.name)}</span><span class="sp"></span>
+            <span class="caption muted mono">${m.prior} → ${m.recent}</span><span class="delta up mono">+${m.delta}</span></div>`).join('')}
+          ${ins.cooling.map(m => `<div class="checkline">${icon('ArrowDown', 14)}<span>${esc(m.name)}</span><span class="sp"></span>
+            <span class="caption muted mono">${m.prior} → ${m.recent}</span><span class="delta down mono">${m.delta}</span></div>`).join('')}
+          ${!ins.warming.length && !ins.cooling.length ? '<div class="caption muted" style="padding:14px 0">近两周没有明显变化。</div>' : ''}
+        </div>
+      </div>
+      <div class="section">
+        <h2>群的覆盖</h2>
+        <p class="desc">${ins.coverage.groups} 个群里，我在 ${ins.coverage.spoke} 个发过言。</p>
+        <div class="card" style="padding:12px 16px">
+          <div class="bar-row"><span class="nm">我参与过</span><span class="track"><i style="width:${ins.coverage.groups ? ins.coverage.spoke / ins.coverage.groups * 100 : 0}%"></i></span>
+            <span class="pv">${ins.coverage.spoke}</span></div>
+          <div class="bar-row"><span class="nm">从未发言</span><span class="track"><i style="width:${ins.coverage.groups ? ins.coverage.silent / ins.coverage.groups * 100 : 0}%;background:var(--chart-4)"></i></span>
+            <span class="pv">${ins.coverage.silent}</span></div>
+          <div class="caption muted" style="margin:10px 0 6px">沉寂但近 7 天仍活跃的群</div>
+          ${ins.coverage.silentBusy.length ? ins.coverage.silentBusy.map(g => `
+            <div class="checkline" style="cursor:pointer" data-goto="${esc(g.chat)}"><span class="caption">${esc(g.name)}</span><span class="sp"></span>
+              <span class="caption muted mono">${g.recent} 条</span></div>`).join('')
+            : '<div class="caption muted">没有这类群。</div>'}
+        </div>
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>什么时候回最合适</h2>
+      <p class="desc">近 30 天按小时统计。深色是我，浅色是对方；两边都活跃的时段回复最不容易被淹。</p>
+      <div class="card" style="padding:16px">
+        <div class="dual">${hours.mine.map((v, i) => `<div class="col" title="${i}:00 我 ${v} / 对方 ${hours.theirs[i]}">
+          <i class="me" style="height:${Math.max(2, v / maxH * 100)}%"></i><i class="them" style="height:${Math.max(2, hours.theirs[i] / maxH * 100)}%"></i></div>`).join('')}</div>
+        <div class="mono micro faint" style="display:flex;justify-content:space-between;margin-top:6px"><span>0</span><span>6</span><span>12</span><span>18</span><span>23</span></div>
+        <div class="legend"><span><i style="background:var(--chart-1)"></i>我</span><span><i style="background:var(--chart-4)"></i>对方</span>
+          <span>建议时段 ${hours.bestHour}:00 前后</span></div>
+      </div>
+    </div>
+  </div>`;
+  bindActs({ goNeed: () => { S.tab = 'need'; render(); } }, body);
+  $$('[data-goto]', body).forEach(b => b.onclick = () => { S.chat = b.dataset.goto; S.tab = 'chats'; render(); });
+}
+
+/* -------------------------------- 需要我 -------------------------------- */
+async function tabNeed(panel, body) {
+  const d = await api('/api/needme?status=' + S.needStatus + '&category=' + encodeURIComponent(S.needCat));
+  const all = await api('/api/needme?status=all');
+  const cats = ['', '催办', '待确认', '请求', '提问', '点名'];
+  const count = (c) => (all.items || []).filter(i => i.status === 'pending' && (!c || i.category === c)).length;
+
+  panel.innerHTML = `
+    <div class="panel-head">
+      <div class="panel-title"><span class="title-sm">需要我</span><span class="caption muted">${count('')}</span></div>
+      <div class="seg" id="nstat">${[['pending', '待处理'], ['approved', '已处理'], ['all', '全部']].map(([v, l]) =>
+        `<button data-v="${v}" class="${S.needStatus === v ? 'on' : ''}">${l}</button>`).join('')}</div>
+    </div>
+    <div class="panel-body">
+      <div class="navgroup">类型</div>
+      ${cats.map(c => `<button class="navitem ${S.needCat === c ? 'on' : ''}" data-nc="${c}">
+        ${icon(c ? 'Tag' : 'Inbox', 15)} ${c || '全部'}<span class="sp"></span><span class="caption muted">${count(c)}</span></button>`).join('')}
+      <div class="navgroup">识别口径</div>
+      <div class="caption muted" style="padding:0 8px">群里只认 @我；单聊认提问、请求、待确认、催办。紧急度看措辞与等待时长，超过 48 小时升高。</div>
+    </div>`;
+  $('#nstat').onclick = (e) => { const b = e.target.closest('button'); if (b) { S.needStatus = b.dataset.v; renderTab(); } };
+  $$('[data-nc]', panel).forEach(b => b.onclick = () => { S.needCat = b.dataset.nc; renderTab(); });
+
+  const canFill = S.cfg && S.cfg.redact === 'off';
+  body.innerHTML = `<div class="content narrow">
+    <div class="section">
+      <div class="card" style="padding:10px 14px;margin-bottom:14px;display:flex;gap:8px;align-items:center">
+        ${icon('ShieldCheck', 16)}<span class="caption muted">「去回复」只把草稿填进微信输入框，不发送；最后一下回车由你按。</span></div>
+      ${d.items.length ? d.items.map(i => `
+        <div class="need" data-id="${i.id}">
+          <div class="need-head">
+            ${avatar(i.chat, i.chatName, 32)}
+            <div style="min-width:0;flex:1">
+              <div class="label" style="font-weight:600">${esc(i.chatName)} <span class="muted caption">· ${esc(i.fromLabel || '')}</span></div>
+              <div style="margin-top:5px;white-space:pre-wrap">${esc(i.quote)}</div>
+            </div>
+            <div style="text-align:right;flex:none">
+              <div><span class="urg ${i.urgency}">${i.urgency}</span> <span class="chip">${esc(i.category)}</span></div>
+              <div class="waited" style="margin-top:4px">等了 ${Math.round(i.waited / 3600)} 小时</div>
+            </div>
+          </div>
+          <div class="need-body">
+            ${i.draft ? `<div class="card" style="padding:10px 12px;background:var(--surface-hover);border-left:3px solid var(--brand);border-radius:0 var(--radius-lg) var(--radius-lg) 0;white-space:pre-wrap">${esc(i.draft)}</div>`
+              : '<div class="caption muted">没有命中可用证据，不出草稿。可以点「去回复」自己写。</div>'}
+            ${(i.evidence || []).length ? `<div class="caption muted" style="margin-top:8px">依据 ${i.evidence.length} 条历史原文 · ${esc({ strong: '证据充分', weak: '证据偏弱', none: '未命中' }[i.confidence])}</div>` : ''}
+          </div>
+          <div class="need-foot">
+            <button class="btn btn-sm btn-primary" data-a="fill" ${canFill ? '' : 'disabled'}>${icon('Send', 13)} 去回复</button>
+            <button class="btn btn-sm" data-a="copy" ${i.draft ? '' : 'disabled'}>${icon('Copy', 13)} 复制草稿</button>
+            <button class="btn btn-sm" data-a="open">打开会话</button>
+            <button class="btn btn-sm" data-a="approve">已处理</button>
+            <button class="btn btn-sm btn-ghost" data-a="reject">忽略</button>
+          </div>
+        </div>`).join('') : stateBlock({ title: '没有需要你处理的内容', desc: '该回的都回了。有新消息会自动出现在这里。', actions: [{ id: 'sync', label: '重新识别', primary: true }] })}
+    </div></div>`;
+  bindActs({ sync: async () => { await api('/api/sync', { method: 'POST' }); toast('已重新识别'); renderTab(); } }, body);
+  $$('.need[data-id]', body).forEach(card => {
+    const item = d.items.find(x => x.id === card.dataset.id);
+    $$('[data-a]', card).forEach(b => b.onclick = async () => {
+      const a = b.dataset.a;
+      if (a === 'open') { S.chat = item.chat; S.tab = 'chats'; render(); return; }
+      if (a === 'copy') { await navigator.clipboard.writeText(item.draft || ''); toast('已复制'); return; }
+      if (a === 'fill') {
+        b.disabled = true; b.innerHTML = icon('Loader', 13) + ' 打开微信…';
+        const r = await api('/api/assist/fill', { method: 'POST', body: JSON.stringify({ chat: item.chat, text: item.draft || '' }) });
+        toast(r.ok ? ('已填入「' + r.chatName + '」，确认后回车发送') : ('未完成：' + r.reason));
+        renderTab(); return;
+      }
+      await api('/api/replies', { method: 'POST', body: JSON.stringify({ id: item.id, action: a }) });
+      toast(a === 'approve' ? '已标记处理' : '已忽略'); renderTab();
+    });
+  });
+}
+
+function chatRow(c) {
+  return `<button class="row ${c.username === S.chat ? 'on' : ''} ${c.unread ? 'unread' : ''}" data-chat="${esc(c.username)}">
+    ${avatar(c.username, c.name, 28, !c.isGroup)}
+    <div class="rmain">
+      <div class="rname">${c.pendingMention ? '<span style="color:var(--warning)">●</span> ' : ''}${esc(c.name)}</div>
+      <div class="rsub">${esc(c.category || '')} · ${(c.msgs || 0).toLocaleString()} 条${(c.tags || []).length ? ' · ' + c.tags.map(esc).join(' / ') : ''}</div>
+    </div>
+    <div style="text-align:right"><div class="rtime">${fmtTime(c.lastTs)}</div>${c.unread ? `<span class="count">${c.unread > 99 ? '99+' : c.unread}</span>` : ''}</div>
+  </button>`;
+}
+function bindChatRows(scope) {
+  $$('[data-chat]', scope).forEach(b => b.onclick = () => {
+    if (S.chat !== b.dataset.chat) S.msgQuery = '';
+    S.chat = b.dataset.chat; S.tab = 'chats'; render();
+  });
+}
+
+/* --------------------------------- 会话 --------------------------------- */
+async function tabChats(panel, body) {
+  const qs = new URLSearchParams({ q: S.chatQuery, cat: S.chatCat, type: S.chatType, tag: S.chatTag, status: S.chatStatus });
+  const data = await api('/api/chats?' + qs);
+  const list = data.chats || [];
+  if (!S.chat && list.length) S.chat = list[0].username;
+  const detail = S.chat ? await api('/api/chat?username=' + encodeURIComponent(S.chat) + '&limit=200&q=' + encodeURIComponent(S.msgQuery)) : { chat: null, msgs: [] };
+  S.detail = detail;
+
+  panel.innerHTML = `
+    <div class="panel-head">
+      <div class="panel-title"><span class="title-sm">会话</span><span class="caption muted">${data.total}</span></div>
+      ${searchHtml('cq', S.chatQuery, '搜索会话', { sm: true })}
+      <div class="filterbar">
+        <div class="seg" id="segType">${[['', '全部'], ['group', '群'], ['direct', '单聊']].map(([v, l]) =>
+          `<button data-v="${v}" class="${S.chatType === v ? 'on' : ''}">${l}</button>`).join('')}</div>
+        ${ddHtml('ccat', ['', '客户群', '同事群', '同业群', '家人群', '其他群', '公众号', '单聊'].map(c => ({ v: c, label: c || '全部分类' })), S.chatCat, { sm: true, style: 'flex:1' })}
+      </div>
+      <div class="filterbar">
+        ${ddHtml('ctag', [{ v: '', label: '全部标签' }].concat((data.tags || []).map(t => ({ v: t.tag, label: t.tag, n: t.chats }))), S.chatTag, { sm: true, style: 'flex:1' })}
+        ${ddHtml('cstatus', [['', '全部状态'], ['active', '正常'], ['archived', '已归档'], ['ignored', '已忽略']].map(([v, l]) => ({ v, label: l })), S.chatStatus, { sm: true, style: 'flex:1' })}
+      </div>
+    </div>
+    <div class="panel-body">${list.map(chatRow).join('') || '<div class="state" style="padding:28px 12px"><b>没有匹配的会话</b><p>换个词或清掉筛选。</p><div class="acts"><button class="btn btn-sm" data-act="clear">清除筛选</button></div></div>'}</div>
+    <div class="panel-foot" id="selFoot"></div>`;
+  bindChatRows(panel);
+  bindActs({ clear: () => { S.chatQuery = S.chatCat = S.chatType = S.chatTag = S.chatStatus = ''; renderTab(); } }, panel);
+  bindSearch('cq', (v) => { S.chatQuery = v; renderTab(); });
+  $('#segType').onclick = (e) => { const b = e.target.closest('button'); if (b) { S.chatType = b.dataset.v; renderTab(); } };
+  bindDd('ccat', (v) => { S.chatCat = v; renderTab(); });
+  bindDd('ctag', (v) => { S.chatTag = v; renderTab(); });
+  bindDd('cstatus', (v) => { S.chatStatus = v; renderTab(); });
+  paintSelFoot();
+
+  if (!detail.chat) {
+    body.innerHTML = `<div class="content">${stateBlock({ title: '选一个会话', desc: '左侧点任意会话查看消息。' })}</div>`;
+    return;
+  }
+  const c = detail.chat;
+  body.innerHTML = `
+    <div style="flex:1 1 auto;min-width:0;min-height:0;display:flex;flex-direction:column">
+      <div class="msgsearch">
+        ${searchHtml('mq', S.msgQuery, '在这个会话里搜消息', { sm: true, style: 'width:260px' })}
+        <span class="hitcount" id="mhits">${S.msgQuery ? `命中 ${detail.total} 条` : `共 ${detail.total} 条`}</span>
+        ${S.msgQuery ? '<button class="btn btn-sm btn-ghost" data-act="clearMq">清除</button>' : ''}
+        <span style="flex:1"></span>
+        <button class="btn btn-sm" data-act="manage">${icon('Settings', 14)} 管理</button>
+        <button class="btn btn-sm btn-icon btn-ghost" data-act="aside" title="收起/展开右栏 ⌘⌥\\" aria-label="收起或展开右栏">${icon('ChevronsUpDown', 14)}</button>
+      </div>
+      <div class="thread" id="thread"></div>
+    </div>
+    <div class="aside">
+      <div style="display:flex;gap:10px;align-items:center;margin-bottom:14px">
+        ${avatar(c.username, c.name, 40, !c.is_group)}
+        <div style="min-width:0"><div class="title-sm" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.name)}</div>
+          <div class="caption muted">${esc(c.category || '')} · ${(c.msg_count || 0).toLocaleString()} 条 · 成员 ${c.members}</div></div>
+      </div>
+      <div id="relBox" class="card" style="padding:10px 12px;margin-bottom:14px;background:var(--surface-hover)"><span class="caption muted">关系分析加载中…</span></div>
+      <div class="field" style="margin-bottom:12px"><label>标签</label>
+        <div class="tagbox">${(JSON.parse(c.tags || '[]')).map(t => `<span class="chip">${esc(t)}</span>`).join('') || '<span class="faint caption">未打标</span>'}</div></div>
+      <div class="field" style="margin-bottom:12px"><label>机构 / 项目</label>
+        <div class="caption">${esc(c.org || '—')} ${c.project ? '· ' + esc(c.project) : ''}</div></div>
+      <div class="field" style="margin-bottom:16px"><label>备注</label>
+        <div class="caption muted" style="white-space:pre-wrap">${esc(c.note || '—')}</div></div>
+      <button class="btn btn-sm" data-act="manage" style="width:100%">编辑属性</button>
+      <hr class="divider" style="margin:16px 0">
+      <div class="caption muted" style="margin-bottom:8px">近期总结</div>
+      <div style="display:flex;gap:6px;margin-bottom:10px">
+        <button class="btn btn-sm" data-act="sum7" style="flex:1">近 7 天</button>
+        <button class="btn btn-sm" data-act="sum30" style="flex:1">近 30 天</button>
+      </div>
+      <div id="sumBox"></div>
+      <hr class="divider" style="margin:14px 0">
+      <div class="caption muted" style="margin-bottom:8px">回复建议</div>
+      <div id="sugBox"><button class="btn btn-sm" data-act="suggest" style="width:100%">${icon('Sparkles', 14)} 生成建议</button></div>
+    </div>`;
+  bindActs({
+    clearMq: () => { S.msgQuery = ''; renderTab(); },
+    aside: () => toggleAside(),
+    sum7: () => runSummary(c.username, 7),
+    sum30: () => runSummary(c.username, 30),
+    manage: () => openChatDrawer(c.username),
+    suggest: async () => {
+      const box = $('#sugBox');
+      box.innerHTML = '<div class="caption muted">检索历史中…</div>';
+      const incoming = [...detail.msgs].reverse().find(m => m.senderName !== (S.snap && S.snap.self && S.snap.self.name));
+      const r = await api('/api/suggest', { method: 'POST', body: JSON.stringify({ chat: c.username, text: incoming ? incoming.text : '' }) });
+      const CONF = { strong: '证据充分', weak: '证据偏弱', none: '未命中' };
+      box.innerHTML = `<div class="card" style="padding:10px 12px;background:var(--surface-hover)">
+        <div class="caption muted" style="margin-bottom:6px">${CONF[r.confidence] || r.confidence}</div>
+        <div class="caption" style="white-space:pre-wrap">${esc(r.draft || r.note || '没有命中可用证据，未生成草稿。')}</div>
+        ${r.draft ? `<div style="display:flex;gap:6px;margin-top:10px">
+          <button class="btn btn-sm btn-primary" data-act="copyDraft">${icon('Copy', 13)} 复制</button>
+          <button class="btn btn-sm" data-act="sendDraft">${icon('Send', 13)} 发送</button></div>` : ''}
+      </div>`;
+      bindActs({
+        copyDraft: async () => { await navigator.clipboard.writeText(r.draft); toast('已复制'); },
+        sendDraft: async () => {
+          const q = await api('/api/send', { method: 'POST', body: JSON.stringify({ chat: c.username, text: r.draft, source: 'manual' }) });
+          toast('已入队：' + q.item.chatName + '（去回复页确认）');
+        },
+      }, box);
+    },
+  }, body);
+  paintThread(false);
+  loadRelationBox($('#relBox'), c.is_group ? 'group' : 'person', c.username);
+  bindSearch('mq', async (v) => {
+    S.msgQuery = v;
+    const r = await api('/api/chat?username=' + encodeURIComponent(S.chat) + '&limit=200&q=' + encodeURIComponent(S.msgQuery));
+    S.detail = r;
+    const hits = $('#mhits');
+    if (hits) hits.textContent = S.msgQuery ? `命中 ${r.total} 条` : `共 ${r.total} 条`;
+    paintThread(false);
+  }, 240);
+}
+
+function paintThread(keepScroll) {
+  const box = $('#thread');
+  if (!box) return;
+  const d = S.detail;
+  const prevH = box.scrollHeight, prevTop = box.scrollTop;
+  const selfName = (S.snap && S.snap.self && S.snap.self.name) || null;
+  let last = '';
+  const html = d.msgs.map(m => {
+    const k = dayKey(m.ts);
+    const sep = k !== last ? `<div class="daysep">${dayLabel(m.ts)}</div>` : '';
+    last = k;
+    const me = selfName && m.senderName === selfName;
+    if (m.kind === 'system' || m.kind === 'system_name' || !m.sender) {
+      return sep + `<div class="sysmsg">${highlight(m.text, S.msgQuery)} <span class="mono faint">${fmtTime(m.ts)}</span></div>`;
+    }
+    const media = ['image', 'video', 'voice', 'app', 'file'].includes(m.kind)
+      ? `<div class="mmedia" data-mchat="${esc(S.chat)}" data-mts="${m.ts}"><span class="caption muted">加载附件…</span></div>` : '';
+    return sep + `<div class="msg ${me ? 'me' : ''}">
+      ${avatar(m.sender, m.senderName, 28, true)}
+      <div class="bub"><span class="t">${m.senderName ? esc(m.senderName) + ' · ' : ''}${fmtTime(m.ts)}</span>${highlight(m.text, S.msgQuery)}${m.mention ? ' <span class="chip warning">@我</span>' : ''}${media}</div>
+    </div>`;
+  }).join('');
+  box.innerHTML = (d.hasMore ? '<div class="loadmore"><button class="btn btn-sm" id="loadOlder">加载更早的消息</button></div>' : '') +
+    (html || `<div class="state" style="padding:28px"><b>${S.msgQuery ? '没有匹配的消息' : '这个会话没有文本消息'}</b><p>${S.msgQuery ? '换个词试试。' : '可能是纯图片 / 语音会话。'}</p></div>`);
+  const lo = $('#loadOlder');
+  if (lo) lo.onclick = async () => {
+    lo.disabled = true; lo.textContent = '加载中…';
+    const r = await api('/api/chat?username=' + encodeURIComponent(S.chat) + '&limit=200&before=' + d.msgs[0].ts + '&q=' + encodeURIComponent(S.msgQuery));
+    d.msgs = [...r.msgs, ...d.msgs]; d.hasMore = r.hasMore;
+    paintThread(true);
+  };
+  box.scrollTop = keepScroll ? box.scrollHeight - prevH + prevTop : box.scrollHeight;
+  loadMedia(box);
+}
+
+async function loadMedia(scope) {
+  const nodes = $$('.mmedia', scope).slice(0, 24);
+  for (const el of nodes) {
+    if (el.dataset.done) continue;
+    el.dataset.done = '1';
+    const chat = el.dataset.mchat, ts = el.dataset.mts;
+    const src = `/api/media/file?chat=${encodeURIComponent(chat)}&ts=${ts}`;
+    try {
+      const info = await api(`/api/media?chat=${encodeURIComponent(chat)}&ts=${ts}`);
+      if (info.status === 'ready' && info.kind === 'video') {
+        el.innerHTML = `<video class="mvideo" controls preload="metadata" ${info.thumb ? `poster="${src}&thumb=1"` : ''} src="${src}"></video>`;
+      } else if (info.status === 'ready' && info.kind === 'image') {
+        el.innerHTML = `<img class="mimg" src="${src}" alt="图片" loading="lazy">`;
+      } else if (info.status === 'thumb_only') {
+        el.innerHTML = `<img class="mimg" src="${src}&thumb=1" alt="视频封面" loading="lazy"><div class="caption muted">${esc(info.reason)}</div>`;
+      } else if (info.status === 'ready' && info.kind === 'file') {
+        el.innerHTML = `<a class="btn btn-sm" href="${src}" download="${esc(info.name || 'file')}">${icon('Download', 13)} ${esc(info.title || info.name || '下载文件')}</a>`;
+      } else {
+        el.innerHTML = `<span class="chip">${esc(info.kind)}</span> <span class="caption muted">${esc(info.reason || '不可预览')}</span>`;
+      }
+    } catch (e) { el.innerHTML = '<span class="caption muted">附件读取失败</span>'; }
+  }
+}
+
+function paintSelFoot() {
+  const foot = $('#selFoot');
+  if (!foot) return;
+  if (!S.sel.size) { foot.innerHTML = '<span class="caption muted">勾选会话可批量打标</span>'; return; }
+  foot.innerHTML = `<div class="selbar" style="margin:0"><span>已选 ${S.sel.size}</span>
+    <input id="bTag" placeholder="加标签…"><button class="btn btn-sm" data-act="bAdd">打标</button>
+    <button class="btn btn-sm" data-act="bArch">归档</button><button class="btn btn-sm" data-act="bClear">取消</button></div>`;
+  const bulk = async (patch) => {
+    const r = await api('/api/manage/bulk', { method: 'POST', body: JSON.stringify({ kind: 'chat', usernames: [...S.sel], patch }) });
+    toast('已更新 ' + r.updated + ' 个'); S.sel.clear(); renderTab();
+  };
+  bindActs({
+    bAdd: () => { const v = $('#bTag').value.trim(); if (v) bulk({ tags: [v] }); },
+    bArch: () => bulk({ status: 'archived' }),
+    bClear: () => { S.sel.clear(); paintSelFoot(); },
+  }, foot);
+}
+
+/* -------------------------------- 管理抽屉 -------------------------------- */
+function closeDrawer() { $('#drawer').hidden = true; $('#scrim').hidden = true; $('#drawer').innerHTML = ''; }
+function openDrawer(html) {
+  const d = $('#drawer');
+  d.innerHTML = html; d.hidden = false; $('#scrim').hidden = false;
+  d.querySelector('.close').onclick = closeDrawer;
+}
+$('#scrim').onclick = closeDrawer;
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
+
+async function openChatDrawer(u) {
+  const d = await api('/api/chat?username=' + encodeURIComponent(u) + '&limit=1');
+  const c = d.chat;
+  const tags = JSON.parse(c.tags || '[]');
+  openDrawer(`
+    <button class="btn btn-sm btn-ghost close">关闭</button>
+    <div style="display:flex;gap:10px;align-items:center;margin-bottom:4px">${avatar(u, c.name, 40, !c.is_group)}<h4 style="margin:0">${esc(c.name)}</h4></div>
+    <div class="sub">${esc(u)} · ${(c.msg_count || 0).toLocaleString()} 条 · 成员 ${c.members}</div>
+    <div class="field"><label>标签</label>
+      <div class="tagbox" id="tb">${tags.map((t, i) => `<span class="chip">${esc(t)}<button data-i="${i}" aria-label="移除">×</button></span>`).join('')}
+        <input id="tn" placeholder="新标签"><button class="btn btn-sm" id="ta">＋</button></div></div>
+    <div class="field"><label>分类</label>
+      ${ddHtml('mcat', [{ v: '', label: '跟随自动（' + (c.auto_category || c.category || '—') + '）' }]
+        .concat(['客户群', '同事群', '同业群', '家人群', '其他群', '公众号', '单聊'].map(x => ({ v: x, label: x }))),
+        c.manual_category ? c.category : '', { style: 'width:100%' })}</div>
+    <div class="field"><label>机构</label><input class="input" id="morg" value="${esc(c.org || '')}"></div>
+    <div class="field"><label>项目</label><input class="input" id="mproj" value="${esc(c.project || '')}"></div>
+    <div class="field"><label>备注</label><textarea class="input" id="mnote">${esc(c.note || '')}</textarea></div>
+    <div class="field"><label>状态</label>
+      <div class="seg" id="mst">${[['active', '正常'], ['archived', '归档'], ['ignored', '忽略']].map(([v, l]) =>
+        `<button data-v="${v}" class="${(c.status || 'active') === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+    <div class="actions"><button class="btn btn-primary" id="msave">保存</button></div>`);
+  let cur = tags.slice(), status = c.status || 'active';
+  const paint = () => {
+    $$('#tb .chip').forEach(n => n.remove());
+    cur.forEach((t, i) => $('#tb').insertAdjacentHTML('afterbegin', `<span class="chip">${esc(t)}<button data-i="${i}">×</button></span>`));
+    $$('#tb .chip button').forEach(b => b.onclick = () => { cur.splice(Number(b.dataset.i), 1); paint(); });
+  };
+  paint();
+  const add = () => { const v = $('#tn').value.trim(); if (v && !cur.includes(v)) cur.push(v); $('#tn').value = ''; paint(); };
+  $('#ta').onclick = add;
+  $('#tn').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
+  $('#mst').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; status = b.dataset.v; $$('#mst button').forEach(x => x.classList.toggle('on', x === b)); };
+  $('#msave').onclick = async () => {
+    await api('/api/manage/chat', { method: 'POST', body: JSON.stringify({ username: u, patch: {
+      tags: cur, status, category: $('#mcat').dataset.value, org: $('#morg').value.trim(),
+      project: $('#mproj').value.trim(), note: $('#mnote').value.trim(),
+    } }) });
+    toast('已保存'); closeDrawer(); renderTab();
+  };
+}
+
+async function runSummary(chat, days) {
+  const box = $('#sumBox');
+  if (!box) return;
+  box.innerHTML = '<div class="caption muted">正在总结…</div>';
+  const useModel = !!(S.models && S.models.active);
+  const r = await api('/api/summarize', { method: 'POST', body: JSON.stringify({ chat, days, useModel }) });
+  if (r.empty) { box.innerHTML = '<div class="caption muted">这段时间没有消息。</div>'; return; }
+  const d10 = (t) => new Date(t * 1000).toISOString().slice(5, 10);
+  box.innerHTML = `<div class="card" style="padding:10px 12px;background:var(--surface-hover)">
+    <div class="caption muted" style="margin-bottom:6px">${r.counts.messages} 条 · 我 ${r.counts.mine} 条 · ${r.mode === 'model' ? '模型 ' + esc(r.model || '') : '本地抽取'}</div>
+    ${r.summary ? `<div class="caption" style="white-space:pre-wrap">${esc(r.summary)}</div>` : `
+      ${r.topics.length ? `<div class="tagbox" style="margin-bottom:8px">${r.topics.map(t => `<span class="chip">${esc(t.text)}</span>`).join('')}</div>` : ''}
+      ${r.key.length ? `<div class="caption muted" style="margin-bottom:4px">关键句</div>${r.key.slice(0, 5).map(k =>
+        `<div class="caption" style="padding:4px 0;border-bottom:1px solid var(--surface-border)"><span class="mono faint">${d10(k.ts)} ${esc(k.who)}</span><br>${esc(k.text)}</div>`).join('')}` : ''}
+      ${r.todos.length ? `<div class="caption muted" style="margin:8px 0 4px">待我处理</div>${r.todos.map(t => `<div class="caption" style="padding:4px 0">${esc(t.text)}</div>`).join('')}` : ''}`}
+    ${r.modelError ? `<div class="caption" style="color:var(--destructive);margin-top:6px">模型失败：${esc(r.modelError)}（已回落本地）</div>` : ''}
+    <div class="caption faint" style="margin-top:8px">${esc(r.note || '')}</div>
+  </div>`;
+}
+
+/* -------------------------------- 通讯录 -------------------------------- */
+async function tabContacts(panel, body) {
+  const PAGE = 50;
+  const qs = new URLSearchParams({ q: S.ctQuery, relation: S.ctRel, tag: S.ctTag, sort: S.ctSort, order: S.ctOrder, limit: String(PAGE), offset: String(S.ctOffset) });
+  const data = await api('/api/contacts?' + qs);
+  const tags = (await api('/api/tags')).tags || [];
+  const list = data.contacts || [];
+  const rels = ['', '客户', '同事', '家人', '群友', '服务号', '其他'];
+
+  panel.innerHTML = `
+    <div class="panel-head"><div class="panel-title"><span class="title-sm">通讯录</span><span class="caption muted">${data.total.toLocaleString()}</span></div>
+      ${searchHtml('ctq', S.ctQuery, '搜索姓名 / 微信号', { sm: true })}</div>
+    <div class="panel-body">
+      <div class="navgroup">按关系</div>
+      ${rels.map(r => `<button class="navitem ${S.ctRel === r ? 'on' : ''}" data-rel="${r}">${icon(r ? 'Tag' : 'Users', 15)} ${r || '全部'}</button>`).join('')}
+      <div class="navgroup">按标签</div>
+      <button class="navitem ${!S.ctTag ? 'on' : ''}" data-tag="">${icon('Tag', 15)} 全部</button>
+      ${tags.map(t => `<button class="navitem ${S.ctTag === t.tag ? 'on' : ''}" data-tag="${esc(t.tag)}">${icon('Tag', 15)} ${esc(t.tag)}<span class="sp"></span><span class="caption muted">${t.contacts}</span></button>`).join('')}
+    </div>`;
+  $$('[data-rel]', panel).forEach(b => b.onclick = () => { S.ctRel = b.dataset.rel; S.ctOffset = 0; renderTab(); });
+  $$('[data-tag]', panel).forEach(b => b.onclick = () => { S.ctTag = b.dataset.tag; S.ctOffset = 0; renderTab(); });
+  bindSearch('ctq', (v) => { S.ctQuery = v; S.ctOffset = 0; renderTab(); });
+
+  body.innerHTML = `<div class="content">
+    <div class="section">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">
+        <h2 style="margin:0">联系人</h2><span class="caption muted">${list.length} / ${data.total.toLocaleString()}</span>
+        <span style="flex:1"></span>
+        ${ddHtml('ctsort', [['msgs', '按消息量'], ['last', '按最后互动'], ['name', '按姓名']].map(([v, l]) => ({ v, label: l })), S.ctSort, { sm: true, style: 'width:132px' })}
+        <button class="btn btn-sm" id="ctorder">${S.ctOrder === 'desc' ? '↓ 降序' : '↑ 升序'}</button>
+        <button class="btn btn-sm" id="ctexport">${icon('Download', 14)} 导出</button>
+      </div>
+      <div id="ctSel"></div>
+      <div class="card" style="overflow:hidden">
+        <table class="table">
+          <thead><tr><th style="width:32px"><input type="checkbox" id="ctAll" aria-label="全选"></th><th>姓名</th><th>关系</th><th>机构</th><th>标签</th><th style="text-align:right">消息</th><th>最后互动</th><th>备注</th></tr></thead>
+          <tbody>${list.map(c => `<tr data-u="${esc(c.username)}" style="cursor:pointer">
+            <td><input type="checkbox" data-cs="${esc(c.username)}" ${S.ctSel.has(c.username) ? 'checked' : ''} aria-label="选择"></td>
+            <td><div style="display:flex;gap:8px;align-items:center">${avatar(c.username, c.name, 28, true)}
+              <div style="min-width:0"><div style="font-weight:550">${esc(c.name)}</div><div class="caption muted mono">${esc(c.alias || c.nick || c.username)}</div></div></div></td>
+            <td><span class="chip ${c.relation === '客户' ? 'brand' : c.relation === '家人' ? 'success' : c.relation === '服务号' ? '' : 'info'}">${esc(c.relation || '—')}</span></td>
+            <td class="muted">${esc(c.org || '—')}</td>
+            <td>${(c.tags || []).map(x => `<span class="chip">${esc(x)}</span>`).join('') || '<span class="faint">—</span>'}</td>
+            <td class="mono" style="text-align:right">${(c.msgs || 0).toLocaleString()}</td>
+            <td class="muted caption">${rel(c.lastTs)}</td>
+            <td><div class="note-cell" title="${esc(c.note || '')}">${esc(c.note || '')}</div></td>
+          </tr>`).join('') || `<tr><td colspan="8">${stateBlock({ title: '没有匹配的联系人', desc: '换个词或清掉筛选。', actions: [{ id: 'ctClear', label: '清除筛选' }] })}</td></tr>`}</tbody>
+        </table>
+        ${data.total > PAGE ? `<div class="pager"><span class="info">第 ${S.ctOffset + 1}–${Math.min(S.ctOffset + PAGE, data.total)} / ${data.total.toLocaleString()}</span>
+          <button class="btn btn-sm" id="ctPrev" ${S.ctOffset === 0 ? 'disabled' : ''}>上一页</button>
+          <button class="btn btn-sm" id="ctNext" ${S.ctOffset + PAGE >= data.total ? 'disabled' : ''}>下一页</button></div>` : ''}
+      </div>
+    </div></div>`;
+  bindActs({ ctClear: () => { S.ctQuery = S.ctRel = S.ctTag = ''; S.ctOffset = 0; renderTab(); } }, body);
+  bindDd('ctsort', (v) => { S.ctSort = v; S.ctOffset = 0; renderTab(); });
+  $('#ctorder').onclick = () => { S.ctOrder = S.ctOrder === 'desc' ? 'asc' : 'desc'; renderTab(); };
+  $('#ctexport').onclick = () => download('contacts.csv', toCsv(list.map(c => ({ 姓名: c.name, 关系: c.relation, 机构: c.org, 标签: (c.tags || []).join('|'), 消息: c.msgs, 备注: c.note }))));
+  const pv = $('#ctPrev'), nx = $('#ctNext');
+  if (pv) pv.onclick = () => { S.ctOffset = Math.max(0, S.ctOffset - PAGE); renderTab(); };
+  if (nx) nx.onclick = () => { S.ctOffset += PAGE; renderTab(); };
+  $('#ctAll').onchange = (e) => { if (e.target.checked) list.forEach(c => S.ctSel.add(c.username)); else S.ctSel.clear(); renderTab(); };
+  $$('tbody tr[data-u]', body).forEach(tr => tr.onclick = (e) => {
+    if (e.target.matches('input[type=checkbox]')) {
+      const u = e.target.dataset.cs;
+      if (e.target.checked) S.ctSel.add(u); else S.ctSel.delete(u);
+      paintCtSel(); e.stopPropagation(); return;
+    }
+    openContactDrawer(list.find(c => c.username === tr.dataset.u));
+  });
+  paintCtSel();
+
+  function paintCtSel() {
+    const box = $('#ctSel');
+    if (!S.ctSel.size) { box.innerHTML = ''; return; }
+    box.innerHTML = `<div class="selbar"><span>已选 ${S.ctSel.size} 人</span>
+      <input id="ctTagIn" placeholder="加标签…"><button class="btn btn-sm" data-act="ctAdd">打标</button>
+      ${ddHtml('ctRelIn', rels.slice(1).map(r => ({ v: r, label: r })), rels[1], { sm: true, style: 'width:104px' })}
+      <button class="btn btn-sm" data-act="ctRel">设关系</button><span class="sp"></span>
+      <button class="btn btn-sm" data-act="ctNone">取消</button></div>`;
+    const bulk = async (patch) => {
+      const r = await api('/api/manage/bulk', { method: 'POST', body: JSON.stringify({ kind: 'contact', usernames: [...S.ctSel], patch }) });
+      toast('已更新 ' + r.updated + ' 人'); S.ctSel.clear(); renderTab();
+    };
+    bindActs({
+      ctAdd: () => { const v = $('#ctTagIn').value.trim(); if (v) bulk({ tags: [v] }); },
+      ctRel: () => bulk({ relation: $('#ctRelIn').dataset.value }),
+      ctNone: () => { S.ctSel.clear(); renderTab(); },
+    }, box);
+  }
+}
+
+function openContactDrawer(c) {
+  if (!c) return;
+  const RELS = ['', '客户', '同事', '家人', '群友', '服务号', '其他'];
+  openDrawer(`
+    <button class="btn btn-sm btn-ghost close">关闭</button>
+    <div style="display:flex;gap:10px;align-items:center;margin-bottom:4px">${avatar(c.username, c.name, 40, true)}<h4 style="margin:0">${esc(c.name)}</h4></div>
+    <div class="sub">${esc(c.username)}${c.alias ? ' · ' + esc(c.alias) : ''} · ${(c.msgs || 0).toLocaleString()} 条</div>
+    <div id="relBox" class="card" style="padding:10px 12px;margin-bottom:14px;background:var(--surface-hover)"><span class="caption muted">关系分析加载中…</span></div>
+    <div class="field"><label>标签</label><div class="tagbox" id="tb">${(c.tags || []).map((t, i) => `<span class="chip">${esc(t)}<button data-i="${i}">×</button></span>`).join('')}
+      <input id="tn" placeholder="新标签"><button class="btn btn-sm" id="ta">＋</button></div></div>
+    <div class="field"><label>关系</label>${ddHtml('mrel', RELS.map(r => ({ v: r, label: r || '跟随自动' })), c.relation || '', { style: 'width:100%' })}</div>
+    <div class="field"><label>机构</label><input class="input" id="morg" value="${esc(c.org || '')}"></div>
+    <div class="field"><label>备注</label><textarea class="input" id="mnote">${esc(c.note || '')}</textarea></div>
+    <div class="actions"><button class="btn btn-primary" id="msave">保存</button><button class="btn" id="mopen">打开会话</button></div>`);
+  loadRelationBox($('#relBox'), 'person', c.username);
+  let cur = (c.tags || []).slice();
+  const paint = () => {
+    $$('#tb .chip').forEach(n => n.remove());
+    cur.forEach((t, i) => $('#tb').insertAdjacentHTML('afterbegin', `<span class="chip">${esc(t)}<button data-i="${i}">×</button></span>`));
+    $$('#tb .chip button').forEach(b => b.onclick = () => { cur.splice(Number(b.dataset.i), 1); paint(); });
+  };
+  paint();
+  const add = () => { const v = $('#tn').value.trim(); if (v && !cur.includes(v)) cur.push(v); $('#tn').value = ''; paint(); };
+  $('#ta').onclick = add;
+  $('#tn').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
+  $('#msave').onclick = async () => {
+    await api('/api/manage/contact', { method: 'POST', body: JSON.stringify({ username: c.username, patch: {
+      tags: cur, relation: $('#mrel').dataset.value, org: $('#morg').value.trim(), note: $('#mnote').value.trim(),
+    } }) });
+    toast('已保存'); closeDrawer(); renderTab();
+  };
+  $('#mopen').onclick = () => { S.chat = c.username; S.tab = 'chats'; closeDrawer(); render(); };
+}
+
+/* --------------------------------- 雷达 --------------------------------- */
+async function tabRadar(panel, body) {
+  const d = await api('/api/mentions');
+  const list = d.mentions || [];
+  panel.innerHTML = `<div class="panel-head"><div class="panel-title"><span class="title-sm">雷达</span><span class="caption muted">${list.length}</span></div></div>
+    <div class="panel-body"><div class="navgroup">说明</div>
+      <div class="caption muted" style="padding:0 8px">只统计 source 里 atuserlist 命中我，或正文 @ 我的别名。点条目跳到会话。</div></div>`;
+  body.innerHTML = `<div class="content narrow"><div class="section">
+    <h2>@我 · 近 60 天</h2>
+    <div class="card">${list.length ? list.map(m => `
+      <div class="checkline" style="padding:12px 16px;cursor:pointer" data-open="${esc(m.chat)}">
+        ${icon('Bell', 16)}
+        <div style="min-width:0"><div class="label" style="font-weight:550">${esc(m.chatName)} <span class="muted caption">· ${esc(m.fromLabel)}</span></div>
+          <div class="caption muted">${esc(m.text)}</div></div>
+        <span class="sp"></span><span class="caption muted mono">${fmtTime(m.ts, true)}</span>
+      </div>`).join('') : stateBlock({ title: '没有 @我 的消息', desc: '近 60 天群里没人 @ 你。' })}</div>
+  </div></div>`;
+  $$('[data-open]', body).forEach(n => n.onclick = () => { S.chat = n.dataset.open; S.tab = 'chats'; render(); });
+}
+
+/* --------------------------------- 回复 --------------------------------- */
+async function tabReplies(panel, body) {
+  const rep = await api('/api/replies');
+  const q = await api('/api/send/queue');
+  let items = rep.items || [];
+  if (S.repConf) items = items.filter(i => i.confidence === S.repConf);
+  if (S.repStatus) items = items.filter(i => i.status === S.repStatus);
+  const CONF = { strong: '证据充分', weak: '证据偏弱', none: '未命中' };
+  const STAT = { pending: '待处理', approved: '已采用', rejected: '已驳回', edited: '已改写' };
+  const canSend = S.cfg && S.cfg.send && S.cfg.send.mode !== 'off' && S.cfg.redact === 'off';
+
+  panel.innerHTML = `
+    <div class="panel-head"><div class="panel-title"><span class="title-sm">回复</span><span class="caption muted">${(rep.items || []).length}</span></div></div>
+    <div class="panel-body">
+      <div class="navgroup">状态</div>
+      ${[['', '全部'], ['pending', '待处理'], ['approved', '已采用'], ['rejected', '已驳回']].map(([v, l]) =>
+        `<button class="navitem ${S.repStatus === v ? 'on' : ''}" data-rs="${v}">${icon('Inbox', 15)} ${l}</button>`).join('')}
+      <div class="navgroup">证据强度</div>
+      ${[['', '全部'], ['strong', '证据充分'], ['weak', '证据偏弱'], ['none', '未命中']].map(([v, l]) =>
+        `<button class="navitem ${S.repConf === v ? 'on' : ''}" data-rc="${v}">${icon('Sparkles', 15)} ${l}</button>`).join('')}
+    </div>
+    <div class="panel-foot"><button class="btn btn-sm" id="rebuild" style="width:100%">${icon('RefreshCw', 14)} 重新生成</button></div>`;
+  $$('[data-rs]', panel).forEach(b => b.onclick = () => { S.repStatus = b.dataset.rs; renderTab(); });
+  $$('[data-rc]', panel).forEach(b => b.onclick = () => { S.repConf = b.dataset.rc; renderTab(); });
+  $('#rebuild').onclick = async () => { await api('/api/sync', { method: 'POST' }); toast('已重建'); renderTab(); };
+
+  const queueHtml = (q.items || []).length ? `<div class="section"><h2>发送队列 · 今日 ${q.today}/${q.config.dailyLimit}</h2>
+    <div class="card" style="padding:12px"><div class="queue">${q.items.slice(0, 6).map(i => `
+      <div class="qitem"><div style="min-width:0">
+        <div class="qm">${esc(i.chatName)} · <span class="qstat ${i.status}">${{ pending: '待确认', sent: '已发送', failed: '失败', cancelled: '已取消' }[i.status] || i.status}</span>${i.mergedCount > 1 ? ` · <span class="chip brand">合并 ${i.mergedCount} 条</span>` : ''}${i.reason ? ' · ' + esc(i.reason) : ''}</div>
+        <div class="qt">${esc(i.text)}</div>
+        ${i.mergedCount > 1 ? `<details style="margin-top:6px"><summary class="caption muted" style="cursor:pointer">合并的原文 ${i.mergedCount} 条${i.coversAll === false ? ' · 草稿未覆盖全部，请核对' : ''}</summary>
+          ${(i.quotes || []).map(q => `<div class="caption" style="padding:3px 0 3px 8px;border-left:2px solid var(--surface-border);margin-top:4px">${esc(q.text)}</div>`).join('')}</details>` : ''}</div>
+        ${i.status === 'pending' ? `<div style="display:flex;gap:6px"><button class="btn btn-sm btn-primary" data-send="${i.id}">确认发送</button>
+          <button class="btn btn-sm" data-cancel="${i.id}">取消</button></div>` : ''}
+      </div>`).join('')}</div></div></div>` : '';
+
+  body.innerHTML = `<div class="content narrow">
+    ${queueHtml}
+    <div class="section">
+      <div class="card" style="padding:10px 14px;margin-bottom:14px;display:flex;gap:8px;align-items:center">
+        ${icon('ShieldCheck', 16)}<span class="caption muted">${esc(rep.redline || '草稿只由命中原文拼装；发送需人工确认。')}</span></div>
+      ${items.length ? items.map(i => `
+        <div class="card" style="margin-bottom:14px;overflow:hidden" data-id="${i.id}">
+          <div style="padding:12px 16px;border-bottom:1px solid var(--surface-border);display:flex;gap:10px;align-items:flex-start">
+            <div style="min-width:0"><div class="label" style="font-weight:600">${esc(i.chatName)} <span class="muted caption">· ${esc(i.fromLabel || '')}</span></div>
+              <div class="caption muted">${fmtTime(i.ts, true)} · ${i.mention ? '@我' : ''}${i.question ? ' 提问' : ''}</div>
+              <div style="margin-top:6px;white-space:pre-wrap">${esc(i.quote)}</div></div>
+            <span style="flex:1"></span>
+            <div style="text-align:right"><span class="chip ${i.confidence === 'strong' ? 'success' : i.confidence === 'weak' ? 'warning' : ''}">${CONF[i.confidence]}</span>
+              <div class="caption muted" style="margin-top:4px">${STAT[i.status] || i.status}</div></div>
+          </div>
+          <div style="padding:14px 16px">
+            ${i.draft ? `<div class="card" style="padding:10px 12px;background:var(--surface-hover);border-left:3px solid var(--brand);border-radius:0 var(--radius-lg) var(--radius-lg) 0;white-space:pre-wrap">${esc(i.draft)}</div>`
+              : '<div class="caption muted">没有命中可用证据，不出草稿，留给人判断。</div>'}
+            ${(i.evidence || []).length ? `<div class="evbox" style="margin-top:12px"><div class="caption muted" style="margin-bottom:6px">命中原文 ${i.evidence.length} 条</div>
+              ${i.evidence.map((e, k) => `<div class="caption evline ${k >= 2 ? 'ev-hidden' : ''}" style="padding:6px 0 6px 10px;border-left:2px solid var(--surface-border);margin-bottom:4px">
+                <span class="mono faint">${esc(e.chatName)} · ${fmtTime(e.ts, true)}</span><br>${esc(e.text)}</div>`).join('')}
+              ${i.evidence.length > 2 ? '<button class="btn btn-sm btn-ghost" data-more>展开全部</button>' : ''}</div>` : ''}
+          </div>
+          <div style="padding:10px 16px;border-top:1px solid var(--surface-border);display:flex;gap:6px;flex-wrap:wrap">
+            <button class="btn btn-sm btn-primary" data-a="copy" ${i.draft ? '' : 'disabled'}>${icon('Copy', 13)} 采用并复制</button>
+            <button class="btn btn-sm" data-a="send" ${i.draft && canSend ? '' : 'disabled'}>${icon('Send', 13)} 发送到微信</button>
+            <button class="btn btn-sm" data-a="approve">已回复</button>
+            <button class="btn btn-sm btn-ghost" data-a="reject">驳回</button>
+            ${i.status !== 'pending' ? '<button class="btn btn-sm btn-ghost" data-a="reset">撤销</button>' : ''}
+          </div>
+        </div>`).join('') : stateBlock({ title: '没有待回复事件', desc: '群里只认 @我，单聊只认有来回的提问。', actions: [{ id: 'goRadar', label: '看需要我', primary: true }] })}
+    </div></div>`;
+  bindActs({ goRadar: () => { S.tab = 'need'; render(); } }, body);
+  $$('[data-more]', body).forEach(b => b.onclick = () => {
+    const box = b.closest('.evbox');
+    const hidden = $$('.ev-hidden', box).length > 0;
+    $$('.evline', box).forEach((n, k) => n.classList.toggle('ev-hidden', k >= 2 && !hidden));
+    b.textContent = hidden ? '收起' : '展开全部';
+  });
+  $$('[data-send]', body).forEach(b => b.onclick = async () => {
+    b.disabled = true; b.textContent = '发送中…';
+    const r = await api('/api/send/confirm', { method: 'POST', body: JSON.stringify({ id: b.dataset.send }) });
+    toast(r.ok ? '已发送并核对' : ('未发送：' + r.reason)); renderTab();
+  });
+  $$('[data-cancel]', body).forEach(b => b.onclick = async () => {
+    await api('/api/send/cancel', { method: 'POST', body: JSON.stringify({ id: b.dataset.cancel }) }); toast('已取消'); renderTab();
+  });
+  $$('.card[data-id]', body).forEach(card => {
+    const item = (rep.items || []).find(x => x.id === card.dataset.id);
+    $$('[data-a]', card).forEach(b => b.onclick = async () => {
+      const a = b.dataset.a;
+      if (a === 'copy') { await navigator.clipboard.writeText(item.draft); toast('已复制，去微信粘贴发送'); return; }
+      if (a === 'send') {
+        await api('/api/send', { method: 'POST', body: JSON.stringify({ chat: item.chat, text: item.draft, source: 'reply', expectTs: item.ts }) });
+        toast('已入队'); renderTab(); return;
+      }
+      await api('/api/replies', { method: 'POST', body: JSON.stringify({ id: item.id, action: a }) });
+      toast('已更新'); renderTab();
+    });
+  });
+}
+
+/* ------------------------------ 关系摘要块 ------------------------------ */
+async function loadRelationBox(box, kind, key) {
+  if (!box) return;
+  try {
+    const r = await api(`/api/relation?kind=${kind}&key=${encodeURIComponent(key)}`);
+    if (r.error) { box.innerHTML = `<span class="caption muted">${esc(r.error)}</span>`; return; }
+    const metrics = kind === 'group'
+      ? `我占比 ${r.share}% · @我 ${r.mentions} 次 · 活跃 ${r.activeDays} 天`
+      : `双向 ${r.balance}% · 我回复中位 ${r.replyMedian == null ? '—' : r.replyMedian + ' 秒'} · 共同群 ${r.sharedGroups}`;
+    box.innerHTML = `
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
+        <span class="caption muted">与我的关系</span><span style="flex:1"></span>
+        <span class="chip ${r.score >= 70 ? 'success' : r.score >= 45 ? 'brand' : ''}">${esc(r.band)} ${r.score}</span>
+      </div>
+      <div class="caption">${r.manual.relation ? `<span class="chip brand">${esc(r.manual.relation)}</span> ` : ''}${kind === 'group' ? esc(r.role) : esc(r.relation || '')} <span class="mono">${stars(r.manual.importance)}</span></div>
+      <div class="caption muted" style="margin-top:4px">${metrics}</div>
+      ${r.manual.note ? `<div class="caption muted" style="margin-top:4px">${esc(r.manual.note)}</div>` : ''}
+      <button class="btn btn-sm" style="width:100%;margin-top:8px" data-act="editRel">修改关系</button>`;
+    bindActs({ editRel: () => openRelationDrawer(kind, key) }, box);
+  } catch (e) {
+    box.innerHTML = `<span class="caption muted">关系分析不可用</span>`;
+  }
+}
+
+async function openRelationDrawer(kind, key) {
+  const r = await api(`/api/relation?kind=${kind}&key=${encodeURIComponent(key)}`);
+  if (r.error) return toast(r.error);
+  const rows = kind === 'group'
+    ? [['消息总数', r.total], ['我的发言', `${r.mine}（${r.share}%）`], ['近 30 天', r.m30],
+       ['@我 / 已回', `${r.mentions} / ${r.mentionsReplied}`], ['我发起话题', r.myStarts],
+       ['活跃天数', r.activeDays], ['我的角色', r.role], ['最后互动', rel(r.last)]]
+    : [['消息总数', r.total], ['我 / 对方', `${r.mine} / ${r.theirs}`], ['双向平衡', r.balance + '%'],
+       ['我回复中位', r.replyMedian == null ? '—' : r.replyMedian + ' 秒'],
+       ['对方回复中位', r.theirMedian == null ? '—' : r.theirMedian + ' 秒'],
+       ['共同群', r.sharedGroups], ['我发起占比', r.initiator == null ? '—' : r.initiator + '%'],
+       ['活跃天数', r.activeDays], ['最后互动', rel(r.last)]];
+  openDrawer(`
+    <button class="btn btn-sm btn-ghost close">关闭</button>
+    <div style="display:flex;gap:10px;align-items:center;margin-bottom:4px">${avatar(key, r.name, 40, kind === 'person')}<h4 style="margin:0">${esc(r.name)}</h4></div>
+    <div class="sub">${kind === 'group' ? '群' : '联系人'} · 自动强度 ${r.score} / 100 · ${esc(r.band)}</div>
+    <div class="card" style="padding:4px 14px;margin-bottom:16px">
+      ${rows.map(([k, v]) => `<div class="checkline" style="padding:7px 0"><span class="caption muted">${esc(k)}</span><span class="sp"></span><span class="caption mono">${esc(String(v))}</span></div>`).join('')}
+    </div>
+    <div class="caption muted" style="margin-bottom:12px">以上由聊天记录自动算出，不可编辑。下面是你的人工判定，会覆盖自动结论。</div>
+    <div class="field"><label>关系标签</label>
+      <input class="input" id="rRel" value="${esc(r.manual.relation || '')}" placeholder="如 核心客户 / 老同学 / 家人"></div>
+    <div class="field"><label>重要度</label>
+      <div class="seg" id="rImp">${[0, 1, 2, 3].map(n => `<button data-v="${n}" class="${(r.manual.importance || 0) === n ? 'on' : ''}">${n === 0 ? '不设' : '★'.repeat(n)}</button>`).join('')}</div></div>
+    <div class="field"><label>关系备注</label>
+      <textarea class="input" id="rNote" placeholder="怎么认识的、什么事找TA、注意事项">${esc(r.manual.note || '')}</textarea></div>
+    <div class="actions"><button class="btn btn-primary" id="rSave">保存</button>
+      <button class="btn" id="rClear">清除人工判定</button></div>`);
+  let imp = r.manual.importance || 0;
+  $('#rImp').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; imp = Number(b.dataset.v); $$('#rImp button').forEach(x => x.classList.toggle('on', x === b)); };
+  const save = async (patch) => {
+    await api('/api/relation', { method: 'POST', body: JSON.stringify(Object.assign({ kind, key }, patch)) });
+    toast('已保存'); closeDrawer(); renderTab();
+  };
+  $('#rSave').onclick = () => save({ relation: $('#rRel').value.trim(), importance: imp, note: $('#rNote').value.trim() });
+  $('#rClear').onclick = () => save({ relation: '', importance: 0, note: '' });
+}
+
+/* --------------------------------- 本体 --------------------------------- */
+const TYPE_COLOR = { me: 'chart-1', group: 'success', person: 'warning', org: 'info', project: 'priority-high' };
+const TYPE_LABEL = { me: '我', group: '群', person: '联系人', org: '机构', project: '项目' };
+
+async function tabGraph(panel, body) {
+  if (S.graphView === 'relations') return tabRelations(panel, body);
+  if (S.graphView === 'persona') return tabPersona(panel, body);
+  const g = await api('/api/graph');
+  const graph = g.graph || { nodes: [], edges: [] };
+  panel.innerHTML = `<div class="panel-head">
+      <div class="panel-title"><span class="title-sm">本体</span><span class="caption muted">${graph.nodes.length}</span></div>
+      <div class="seg" id="gv"><button data-v="graph" class="on">图谱</button><button data-v="relations">关系</button><button data-v="persona">人设</button></div>
+    </div>
+    <div class="panel-body"><div class="navgroup">实体类型</div>
+      ${Object.entries(TYPE_LABEL).map(([k, v]) => `<label class="navitem" style="cursor:pointer">
+        <input type="checkbox" data-type="${k}" ${k === 'person' ? '' : 'checked'}> ${v}
+        <span class="sp"></span><span class="caption muted">${graph.nodes.filter(n => n.type === k).length}</span></label>`).join('')}
+      <div class="navgroup">说明</div>
+      <div class="caption muted" style="padding:0 8px">默认只展示骨架（我 / 群 / 机构 / 项目）。联系人按需打开，避免几千条边糊成一团。</div>
+    </div>`;
+  body.innerHTML = `<div class="content"><div class="section">
+    <div class="graphwrap" id="gw"><canvas id="gc"></canvas><div class="gtip" id="gt"></div></div>
+    <p class="caption muted" style="margin-top:8px">${graph.nodes.length} 节点 / ${graph.edges.length} 边 · 滚轮缩放，拖动画布，悬停看详情。</p>
+  </div></div>`;
+  $('#gv').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; S.graphView = b.dataset.v; renderTab(); };
+  drawGraph(graph, panel);
+}
+
+async function tabRelations(panel, body) {
+  const kind = S.relKind || 'group';
+  const d = await api(`/api/relations?kind=${kind}&q=${encodeURIComponent(S.relQuery || '')}&limit=200`);
+  const items = d.items || [];
+  panel.innerHTML = `<div class="panel-head">
+      <div class="panel-title"><span class="title-sm">本体</span><span class="caption muted">${d.total}</span></div>
+      <div class="seg" id="gv"><button data-v="graph">图谱</button><button data-v="relations" class="on">关系</button><button data-v="persona">人设</button></div>
+      <div class="seg" id="rk"><button data-v="group" class="${kind === 'group' ? 'on' : ''}">群 ↔ 我</button><button data-v="person" class="${kind === 'person' ? 'on' : ''}">联系人 ↔ 我</button></div>
+      ${searchHtml('rq', S.relQuery, '搜索名称', { sm: true })}
+    </div>
+    <div class="panel-body">${items.slice(0, 60).map(x => `
+      <button class="row" data-rel="${esc(x.key)}">
+        ${avatar(x.key, x.name, 28, kind === 'person')}
+        <div class="rmain"><div class="rname">${esc(x.name)}</div>
+          <div class="rsub">${esc(x.band)} ${x.score}${x.manual.relation ? ' · ' + esc(x.manual.relation) : ''}</div></div>
+        <span class="mono caption">${stars(x.manual.importance)}</span>
+      </button>`).join('')}</div>`;
+  $('#gv').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; S.graphView = b.dataset.v; renderTab(); };
+  $('#rk').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; S.relKind = b.dataset.v; renderTab(); };
+  bindSearch('rq', (v) => { S.relQuery = v; renderTab(); });
+  $$('[data-rel]', panel).forEach(b => b.onclick = () => openRelationDrawer(kind, b.dataset.rel));
+
+  const cols = kind === 'group'
+    ? ['对象', '强度', '自动判定', '我占比', '@我', '活跃天', '我的标签', '重要度', '']
+    : ['对象', '强度', '自动判定', '双向', '我回复中位', '共同群', '我的标签', '重要度', ''];
+  body.innerHTML = `<div class="content">
+    <div class="section">
+      <h2>${kind === 'group' ? '群 ↔ 我' : '联系人 ↔ 我'}</h2>
+      <p class="desc">强度由聊天记录算出：参与度、双向平衡、回复时延、共同群、新鲜度。人工标签与重要度会覆盖自动结论。</p>
+      <div class="card" style="overflow:hidden">
+        <table class="table"><thead><tr>${cols.map(c => `<th>${c}</th>`).join('')}</tr></thead>
+        <tbody>${items.map(x => `<tr data-rel="${esc(x.key)}" style="cursor:pointer">
+          <td><div style="display:flex;gap:8px;align-items:center">${avatar(x.key, x.name, 28, kind === 'person')}
+            <div style="min-width:0"><div style="font-weight:550">${esc(x.name)}</div>
+            <div class="caption muted">${kind === 'group' ? esc(x.category || '') + ' · ' + x.members + ' 人' : esc(x.relation || '')}</div></div></div></td>
+          <td><span class="chip ${x.score >= 70 ? 'success' : x.score >= 45 ? 'brand' : ''}">${x.score}</span> <span class="caption muted">${esc(x.band)}</span></td>
+          <td class="caption">${kind === 'group' ? esc(x.role) : (x.initiator == null ? '—' : (x.initiator > 55 ? '我常主动' : x.initiator < 45 ? '对方常主动' : '轮流发起'))}</td>
+          <td class="mono caption">${kind === 'group' ? x.share + '%' : x.balance + '%'}</td>
+          <td class="mono caption">${kind === 'group' ? x.mentions : (x.replyMedian == null ? '—' : x.replyMedian + 's')}</td>
+          <td class="mono caption">${kind === 'group' ? x.activeDays : x.sharedGroups}</td>
+          <td>${x.manual.relation ? `<span class="chip brand">${esc(x.manual.relation)}</span>` : '<span class="faint">—</span>'}</td>
+          <td class="mono caption">${stars(x.manual.importance)}</td>
+          <td style="text-align:right"><button class="btn btn-sm">修改</button></td>
+        </tr>`).join('') || `<tr><td colspan="9">${stateBlock({ title: '没有匹配的对象', desc: '换个关键词。' })}</td></tr>`}</tbody></table>
+      </div>
+    </div></div>`;
+  $$('tbody tr[data-rel]', body).forEach(tr => tr.onclick = () => openRelationDrawer(kind, tr.dataset.rel));
+}
+
+function drawGraph(g, panel) {
+  const wrap = $('#gw'), canvas = $('#gc'), tip = $('#gt');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const css = getComputedStyle(document.documentElement);
+  const color = (k) => css.getPropertyValue('--' + (TYPE_COLOR[k] || 'muted-foreground')).trim();
+  const active = new Set(Object.keys(TYPE_LABEL).filter(k => k !== 'person'));
+  let view = { x: 0, y: 0, k: 1 }, drag = null;
+
+  const nodes = g.nodes.map(n => Object.assign({}, n, {
+    x: (Math.random() - .5) * 400, y: (Math.random() - .5) * 400, vx: 0, vy: 0,
+    r: n.type === 'me' ? 15 : n.type === 'group' ? 6 + Math.min(8, Math.sqrt(n.msgs || 1)) : 5,
+  }));
+  const byId = new Map(nodes.map(n => [n.id, n]));
+  const links = g.edges.map(e => ({ s: byId.get(e.source), t: byId.get(e.target), type: e.type, w: e.weight || 1 })).filter(l => l.s && l.t);
+
+  function resize() {
+    const r = wrap.getBoundingClientRect();
+    canvas.width = r.width * devicePixelRatio; canvas.height = r.height * devicePixelRatio;
+    canvas.style.width = r.width + 'px'; canvas.style.height = r.height + 'px';
+    ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+    draw();
+  }
+  function simulate(iters) {
+    for (let it = 0; it < iters; it++) {
+      const a = 1 - it / iters;
+      for (let i = 0; i < nodes.length; i++) {
+        const p = nodes[i];
+        for (let j = i + 1; j < nodes.length; j++) {
+          const q = nodes[j];
+          let dx = p.x - q.x, dy = p.y - q.y, d2 = dx * dx + dy * dy || .01;
+          if (d2 > 90000) continue;
+          const d = Math.sqrt(d2), f = 2400 * a / d2;
+          dx /= d; dy /= d;
+          p.vx += dx * f; p.vy += dy * f; q.vx -= dx * f; q.vy -= dy * f;
+        }
+        p.vx -= p.x * .0007 * a; p.vy -= p.y * .0007 * a;
+      }
+      for (const l of links) {
+        const dx = l.t.x - l.s.x, dy = l.t.y - l.s.y, d = Math.sqrt(dx * dx + dy * dy) || .01;
+        const f = (d - (120 + 60 * Math.log(1 + l.w))) * .004 * a;
+        l.s.vx += dx / d * f; l.s.vy += dy / d * f; l.t.vx -= dx / d * f; l.t.vy -= dy / d * f;
+      }
+      for (const n of nodes) { n.x += n.vx; n.y += n.vy; n.vx *= .82; n.vy *= .82; }
+    }
+  }
+  function fit() {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const n of nodes) { if (!active.has(n.type)) continue; x0 = Math.min(x0, n.x); x1 = Math.max(x1, n.x); y0 = Math.min(y0, n.y); y1 = Math.max(y1, n.y); }
+    if (!isFinite(x0)) return;
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    view.k = Math.max(.3, Math.min(1.6, Math.min((w - 120) / Math.max(60, x1 - x0), (h - 120) / Math.max(60, y1 - y0))));
+    view.x = -((x0 + x1) / 2) * view.k; view.y = -((y0 + y1) / 2) * view.k;
+  }
+  function draw() {
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    ctx.clearRect(0, 0, w, h);
+    ctx.save(); ctx.translate(w / 2 + view.x, h / 2 + view.y); ctx.scale(view.k, view.k);
+    const border = css.getPropertyValue('--surface-border').trim();
+    const REL_COLOR = { '参与': '--success', '在': '--warning', '认识': '--chart-1', '归属': '--info', '对应': '--priority-high', '待我回复': '--destructive', '我发起': '--chart-1' };
+    for (const l of links) {
+      if (!active.has(l.s.type) || !active.has(l.t.type)) continue;
+      ctx.strokeStyle = css.getPropertyValue(REL_COLOR[l.type] || '--surface-border').trim() || border;
+      ctx.globalAlpha = .55;
+      ctx.lineWidth = Math.min(2.6, .6 + Math.log(2 + l.w) * .4);
+      if (l.type === '待我回复') ctx.setLineDash([4, 3]); else ctx.setLineDash([]);
+      ctx.beginPath(); ctx.moveTo(l.s.x, l.s.y); ctx.lineTo(l.t.x, l.t.y); ctx.stroke();
+      ctx.setLineDash([]); ctx.globalAlpha = 1;
+      if (view.k > 0.9 && l.s.type === 'me') {
+        ctx.font = '10px -apple-system,"PingFang SC",sans-serif';
+        ctx.fillStyle = css.getPropertyValue('--muted-foreground').trim();
+        ctx.textAlign = 'center';
+        ctx.fillText(l.type, (l.s.x + l.t.x) / 2, (l.s.y + l.t.y) / 2 - 3);
+      }
+    }
+    for (const n of nodes) {
+      if (!active.has(n.type)) continue;
+      ctx.beginPath(); ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
+      ctx.fillStyle = color(n.type); ctx.globalAlpha = n.type === 'me' ? 1 : .85; ctx.fill(); ctx.globalAlpha = 1;
+    }
+    const boxes = [];
+    const fg = css.getPropertyValue('--foreground').trim();
+    const bg = css.getPropertyValue('--page-canvas').trim();
+    for (const n of nodes) {
+      if (!active.has(n.type)) continue;
+      if (!(n.type === 'me' || n.type === 'group' || view.k > 1.35)) continue;
+      ctx.font = (n.type === 'me' ? '600 12px' : '11px') + ' -apple-system,"PingFang SC",sans-serif';
+      const label = (n.label || '').slice(0, 12);
+      const w2 = ctx.measureText(label).width;
+      const box = { x: n.x - w2 / 2 - 2, y: n.y + n.r + 1, w: w2 + 4, h: 13 };
+      if (boxes.some(b => !(box.x + box.w < b.x || box.x > b.x + b.w || box.y + box.h < b.y || box.y > b.y + b.h))) continue;
+      boxes.push(box);
+      ctx.fillStyle = bg; ctx.globalAlpha = .82; ctx.fillRect(box.x, box.y, box.w, box.h); ctx.globalAlpha = 1;
+      ctx.fillStyle = fg; ctx.textAlign = 'center'; ctx.fillText(label, n.x, n.y + n.r + 11);
+    }
+    ctx.restore();
+  }
+  function pick(mx, my) {
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    const x = (mx - w / 2 - view.x) / view.k, y = (my - h / 2 - view.y) / view.k;
+    let best = null, bd = 400;
+    for (const n of nodes) { if (!active.has(n.type)) continue; const d = (n.x - x) ** 2 + (n.y - y) ** 2; if (d < bd) { bd = d; best = n; } }
+    return best;
+  }
+  canvas.onmousemove = (e) => {
+    const r = canvas.getBoundingClientRect();
+    const n = pick(e.clientX - r.left, e.clientY - r.top);
+    if (n) {
+      tip.style.display = 'block';
+      tip.style.left = Math.min(e.clientX - r.left + 14, r.width - 290) + 'px';
+      tip.style.top = (e.clientY - r.top + 14) + 'px';
+      tip.innerHTML = `<b>${esc(n.label)}</b>` + (n.type === 'group'
+        ? `<div class="muted">${esc(n.category || '')}${n.org ? ' · ' + esc(n.org) : ''}<br>${n.msgs} 条 · 7 天 ${n.m7}${n.pendingMention ? ' · 待回复' : ''}</div>`
+        : n.type === 'person' ? `<div class="muted">${esc(n.role || '')} · ${n.msgs} 条</div>` : '');
+    } else tip.style.display = 'none';
+    if (drag) { view.x = drag.vx + (e.clientX - drag.x); view.y = drag.vy + (e.clientY - drag.y); draw(); }
+  };
+  canvas.onmousedown = (e) => { drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y }; };
+  window.onmouseup = () => { drag = null; };
+  canvas.onmouseleave = () => { tip.style.display = 'none'; };
+  canvas.onwheel = (e) => { e.preventDefault(); view.k = Math.max(.2, Math.min(4, view.k * Math.exp(-e.deltaY * .0015))); draw(); };
+  $$('input[data-type]', panel).forEach(cb => cb.onchange = () => {
+    if (cb.checked) active.add(cb.dataset.type); else active.delete(cb.dataset.type);
+    fit(); draw();
+  });
+  window.onresize = resize;
+  resize(); simulate(nodes.length > 500 ? 160 : 300); fit(); draw();
+}
+
+/* --------------------------------- 人设 --------------------------------- */
+async function tabPersona(panel, body) {
+  const p = await api('/api/persona');
+  S.pfList = (await api('/api/promptfiles')).files;
+  const name = S.pfName || 'IDENTITY';
+  const meta = S.pfList.find(f => f.name === name) || S.pfList[0];
+  S.pfVersions = meta ? meta.versions : [];
+  const cur = await api('/api/promptfile?name=' + name + (S.pfVer ? '&version=' + S.pfVer : ''));
+  S.pfText = cur.text; S.pfVer = cur.version;
+  const pr = p.profile;
+  const style = p.styleManual || p.styleAuto;
+  panel.innerHTML = `<div class="panel-head">
+      <div class="panel-title"><span class="title-sm">本体</span><span class="caption muted">v${p.version}</span></div>
+      <div class="seg" id="gv"><button data-v="graph">图谱</button><button data-v="relations">关系</button><button data-v="persona" class="on">人设</button></div>
+      <button class="btn btn-sm" id="evolve" style="width:100%">${icon('RefreshCw', 14)} 立即进化</button>
+    </div>
+    <div class="panel-body">
+      <div class="navgroup">语料</div>
+      <div class="caption muted" style="padding:0 8px">${pr.msgs.toLocaleString()} 条我发出的消息 · ${(pr.chars / 1000).toFixed(1)}k 字</div>
+      <div class="navgroup">进化历史</div>
+      ${(p.history || []).slice(0, 12).map(h => `<div style="padding:6px 8px">
+        <div class="caption" style="font-weight:550">v${h.version} · ${esc((h.at || '').slice(5, 16).replace('T', ' '))}</div>
+        <div class="caption muted">${h.changes.map(esc).join('；')}</div></div>`).join('')}
+    </div>`;
+  $('#gv').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; S.graphView = b.dataset.v; renderTab(); };
+  $('#evolve').onclick = async () => { await api('/api/persona/evolve', { method: 'POST' }); toast('已按最新语料进化'); renderTab(); };
+
+  const confirmed = p.facts.filter(f => f.pinned || f.confirmed);
+  const candidates = p.facts.filter(f => !(f.pinned || f.confirmed));
+  const factRow = (f) => `
+    <div class="fact" data-f="${f.id}">
+      <div class="ft">${esc(f.text)}
+        <div class="fm">${f.manual ? '人工写入' : '自动候选 · 出现 ' + f.n + ' 次'}${f.pinned ? ' · 已锁定' : ''}${f.confirmed && !f.manual ? ' · 已确认' : ''}</div></div>
+      <button class="btn btn-sm btn-ghost" data-fa="pin" title="${f.pinned ? '解锁' : '锁定'}">${icon('Lock', 13)}</button>
+      ${!f.confirmed ? `<button class="btn btn-sm" data-fa="ok">确认</button>` : ''}
+      <button class="btn btn-sm btn-ghost" data-fa="del">${icon('X', 13)}</button>
+    </div>`;
+
+  body.innerHTML = `<div class="content">
+    <div class="section">
+      <h2>说话风格</h2>
+      <p class="desc">由我的消息自动算出。改写成你自己的说法后，自动进化不再覆盖这段。</p>
+      <div class="persona-style" id="styleBox">${esc(style)}</div>
+      <div style="display:flex;gap:8px;margin-top:10px">
+        <button class="btn btn-sm" data-act="editStyle">${icon('Bold', 13)} 改写</button>
+        ${p.styleManual ? '<button class="btn btn-sm btn-ghost" data-act="resetStyle">恢复自动</button>' : ''}
+        <span style="flex:1"></span>
+        <span class="caption muted">${p.styleManual ? '人工版本' : '自动版本'} · 生成于 ${esc((p.generatedAt || '').slice(0, 16).replace('T', ' '))}</span>
+      </div>
+    </div>
+
+    <div class="grid2">
+      <div class="section">
+        <h2>画像指标</h2>
+        <div class="card" style="padding:4px 16px">
+          ${[['中位句长', pr.medianLen + ' 字'], ['平均句长', pr.avgLen + ' 字'],
+             ['短句占比（≤12字）', pr.shortShare + '%'], ['长文占比（>60字）', pr.longShare + '%'],
+             ['无句末标点', pr.punctuation.none + '%'], ['问号结尾', pr.punctuation.question + '%'],
+             ['表情使用率', pr.emojiRate + '%'], ['礼貌词使用率', pr.politeRate + '%'],
+             ['活跃高峰', pr.peakHours.map(h => h + ':00').join(' / ')]]
+            .map(([k, v]) => `<div class="checkline"><span class="caption muted">${k}</span><span class="sp"></span><span class="caption mono">${esc(String(v))}</span></div>`).join('')}
+        </div>
+      </div>
+      <div class="section">
+        <h2>分场景语气</h2>
+        <div class="card" style="overflow:hidden">
+          <table class="table"><thead><tr><th>场景</th><th style="text-align:right">样本</th><th style="text-align:right">平均字数</th><th style="text-align:right">礼貌词</th><th style="text-align:right">表情</th></tr></thead>
+          <tbody>${Object.entries(pr.byRelation).sort((a, b) => b[1].n - a[1].n).map(([k, v]) =>
+            `<tr><td>${esc(k)}</td><td class="mono" style="text-align:right">${v.n}</td><td class="mono" style="text-align:right">${v.avgLen}</td>
+             <td class="mono" style="text-align:right">${v.politeRate}%</td><td class="mono" style="text-align:right">${v.emojiRate}%</td></tr>`).join('')}</tbody></table>
+        </div>
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>用词习惯</h2>
+      <div class="card" style="padding:14px 16px">
+        <div class="caption muted" style="margin-bottom:6px">口头禅</div>
+        <div class="tagbox">${p.phrases.map(x => `<span class="chip">${esc(x.text)}<span class="n mono">${x.n}</span></span>`).join('')}</div>
+        <div class="caption muted" style="margin:12px 0 6px">常用表情</div>
+        <div class="tagbox">${(pr.topEmoji || []).map(x => `<span class="chip">[${esc(x.text)}]<span class="n mono">${x.n}</span></span>`).join('')}</div>
+        <div class="caption muted" style="margin:12px 0 6px">领域词</div>
+        <div class="tagbox">${p.domains.map(x => `<span class="chip brand">${esc(x.text)}</span>`).join('')}</div>
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>事实记忆</h2>
+      <p class="desc">确认或锁定的条目不会被自动进化覆盖，也会写进导出的 Skill。自动候选来自我的自述句。</p>
+      <div class="card" style="padding:4px 16px;margin-bottom:12px">
+        ${confirmed.length ? confirmed.map(factRow).join('') : '<div class="caption muted" style="padding:14px 0">还没有确认的事实。从下面候选里挑，或自己写一条。</div>'}
+      </div>
+      <div style="display:flex;gap:8px;margin-bottom:14px">
+        <input class="input" id="factNew" placeholder="写一条关于我的事实，如「我负责银企直联对接」">
+        <button class="btn btn-primary" data-act="addFact" style="flex:none">${icon('Plus', 14)} 写入</button>
+      </div>
+      ${candidates.length ? `<div class="caption muted" style="margin-bottom:6px">自动候选 ${candidates.length} 条</div>
+        <div class="card" style="padding:4px 16px">${candidates.map(factRow).join('')}</div>` : ''}
+    </div>
+
+    <div class="section">
+      <h2>提示词文件</h2>
+      <p class="desc">IDENTITY / SOUL / MEMORY 三份 Markdown，参照 openclaw 的身份文件结构。可编辑、存版本、随时切回旧版。</p>
+      <div class="card" style="padding:14px 16px">
+        <div class="pf-tabs" id="pfTabs">${(S.pfList || []).map(f => `<button class="btn btn-sm ${(S.pfName || 'IDENTITY') === f.name ? 'btn-primary' : ''}" data-pf="${f.name}">${f.name}.md</button>`).join('')}</div>
+        <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
+          ${ddHtml('pfVer', (S.pfVersions || []).map(v => ({ v: v.id, label: (v.at || '').slice(5, 16).replace('T', ' ') + ' · ' + (v.note || '') })), S.pfVer || '', { sm: true, style: 'flex:1' })}
+          <button class="btn btn-sm" data-act="pfSwitch">切到此版本</button>
+          <button class="btn btn-sm" data-act="pfRegen">${icon('RefreshCw', 13)} 按语料重生成</button>
+        </div>
+        <textarea class="input pf-editor" id="pfText">${esc(S.pfText || '')}</textarea>
+        <div style="display:flex;gap:8px;margin-top:10px">
+          <input class="input" id="pfNote" placeholder="版本说明，如「收紧承诺边界」" style="flex:1">
+          <button class="btn btn-primary btn-sm" data-act="pfSave">保存为新版本</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>装到别处用</h2>
+      <p class="desc">导出成一个包：Skill 约束 + 结构化人设 + MCP 配置。外部 agent 装上后按「我」的口径说话。</p>
+      <div class="card" style="padding:14px 16px">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+          <button class="btn btn-primary btn-sm" data-act="export">${icon('Download', 14)} 导出人设包</button>
+          <button class="btn btn-sm" data-act="copySkill">${icon('Copy', 14)} 复制 SKILL.md</button>
+          <button class="btn btn-sm" data-act="copyMcp">${icon('Plug', 14)} 复制 MCP 配置</button>
+        </div>
+        <div class="card mono caption" style="padding:10px 12px;background:var(--surface-hover);white-space:pre-wrap">node bin/wx persona
+node bin/wx persona-export --out ~/my-persona
+node bin/wx persona-fact --text "我负责银企直联对接" --pin</div>
+        <div class="caption muted" style="margin-top:8px">MCP 工具：<span class="mono">get_persona</span> / <span class="mono">recall_memory</span> / <span class="mono">add_persona_fact</span>（写需 write 作用域）。</div>
+        <div id="exportOut" class="caption muted" style="margin-top:8px"></div>
+      </div>
+    </div>
+  </div>`;
+
+  bindActs({
+    editStyle: () => {
+      const box = $('#styleBox');
+      box.innerHTML = `<textarea class="input" id="styleTa" style="min-height:96px">${esc(style)}</textarea>
+        <div style="display:flex;gap:8px;margin-top:8px"><button class="btn btn-sm btn-primary" id="styleSave">保存</button>
+        <button class="btn btn-sm" id="styleCancel">取消</button></div>`;
+      $('#styleSave').onclick = async () => { await api('/api/persona/style', { method: 'POST', body: JSON.stringify({ text: $('#styleTa').value }) }); toast('已保存人工版本'); renderTab(); };
+      $('#styleCancel').onclick = () => renderTab();
+    },
+    resetStyle: async () => { await api('/api/persona/style', { method: 'POST', body: JSON.stringify({ text: '' }) }); toast('已恢复自动'); renderTab(); },
+    addFact: async () => {
+      const v = $('#factNew').value.trim();
+      if (!v) return toast('先写内容');
+      try { await api('/api/persona/fact', { method: 'POST', body: JSON.stringify({ text: v, pinned: true }) }); toast('已写入并锁定'); renderTab(); }
+      catch (e) { toast(e.message); }
+    },
+    export: async () => {
+      const r = await api('/api/persona/export', { method: 'POST', body: JSON.stringify({}) });
+      $('#exportOut').textContent = '已导出 v' + r.version + ' 到 ' + r.dir + '（' + r.files.join(' / ') + '）';
+      toast('人设包已导出');
+    },
+    copySkill: async () => { const r = await api('/api/persona/skill'); await navigator.clipboard.writeText(r.markdown); toast('SKILL.md 已复制'); },
+    pfSave: async () => {
+      await api('/api/promptfile', { method: 'POST', body: JSON.stringify({ name, text: $('#pfText').value, note: $('#pfNote').value }) });
+      S.pfVer = null; toast('已存为新版本'); renderTab();
+    },
+    pfSwitch: async () => {
+      await api('/api/promptfile/switch', { method: 'POST', body: JSON.stringify({ name, version: $('#pfVer').dataset.value }) });
+      S.pfVer = $('#pfVer').dataset.value; toast('已切换版本'); renderTab();
+    },
+    pfRegen: async () => {
+      const r = await api('/api/promptfile/regenerate', { method: 'POST', body: JSON.stringify({ name }) });
+      toast('已生成新版本（未切换）'); S.pfVer = r.result.version; renderTab();
+    },
+    copyMcp: async () => {
+      await navigator.clipboard.writeText(JSON.stringify({ mcpServers: { 'my-persona': { url: 'http://127.0.0.1:8788/mcp', headers: { Authorization: 'Bearer <令牌>' } } } }, null, 2));
+      toast('MCP 配置已复制');
+    },
+  }, body);
+
+  $$('[data-pf]', body).forEach(b => b.onclick = () => { S.pfName = b.dataset.pf; S.pfVer = null; renderTab(); });
+  bindDd('pfVer', (v) => { S.pfVer = v; renderTab(); });
+  $$('.fact[data-f]', body).forEach(row => {
+    const id = row.dataset.f;
+    const f = p.facts.find(x => x.id === id);
+    $$('[data-fa]', row).forEach(b => b.onclick = async () => {
+      const a = b.dataset.fa;
+      if (a === 'del') { await api('/api/persona/fact/remove', { method: 'POST', body: JSON.stringify({ id }) }); toast('已移除'); }
+      else if (a === 'pin') { await api('/api/persona/fact/patch', { method: 'POST', body: JSON.stringify({ id, patch: { pinned: !f.pinned, confirmed: true } }) }); toast(f.pinned ? '已解锁' : '已锁定'); }
+      else { await api('/api/persona/fact/patch', { method: 'POST', body: JSON.stringify({ id, patch: { confirmed: true } }) }); toast('已确认'); }
+      renderTab();
+    });
+  });
+}
+
+/* --------------------------------- 设置 --------------------------------- */
+async function tabSettings(panel, body) {
+  const st = await api('/api/status');
+  const cfg = st.config || {};
+  const snd = await api('/api/send/queue');
+  const tokens = (await api('/api/auth/tokens')).tokens || [];
+  const logs = (await api('/api/send/log')).log.slice(0, 10);
+  S.scopeGroups = (await api('/api/scopes')).groups;
+  S.models = await api('/api/models');
+  S.audit = await api('/api/audit?limit=100&q=' + encodeURIComponent(S.auditQ || ''));
+  S.rc = await api('/api/replyconfig');
+  S.upd = await api('/api/update');
+  S.rcChats = (await api('/api/chats')).chats || [];
+  S.rcEff = {};
+  for (const u of Object.keys(S.rc.chats || {})) {
+    S.rcEff[u] = await api('/api/replyconfig/effective?chat=' + encodeURIComponent(u));
+  }
+  const secs = [['service', '对外服务 MCP / CLI', 'Plug'], ['auth', '鉴权与令牌', 'Lock'], ['models', '自定义模型', 'Sparkles'], ['cli', 'qoder-cli 账号', 'Terminal'], ['audit', '日志审计', 'BookOpen'], ['update', '软件更新', 'Download'], ['auto', '自动回复', 'Send'], ['data', '数据与同步', 'Database'], ['look', '外观', 'Sun']];
+  panel.innerHTML = `<div class="panel-head"><div class="panel-title"><span class="title-sm">设置</span></div></div>
+    <div class="panel-body">${secs.map(([id, l, ic]) => `<button class="navitem ${S.settingsSection === id ? 'on' : ''}" data-sec="${id}">${icon(ic, 15)} ${l}</button>`).join('')}</div>`;
+  $$('[data-sec]', panel).forEach(b => b.onclick = () => { S.settingsSection = b.dataset.sec; renderTab(); });
+
+  const sec = S.settingsSection;
+  let html = '';
+  if (sec === 'service') {
+    html = `
+      <div class="section"><h2>对外服务</h2>
+        <p class="desc">同一份本地数据，三种入口：页面、MCP、CLI。都只监听回环地址，用独立令牌鉴权。</p>
+        <div class="card" style="padding:16px;margin-bottom:12px">
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">${icon('Plug', 16)}<span class="title-sm">MCP Server</span><span class="chip success">运行中</span></div>
+          <div class="card mono caption" style="padding:10px 12px;background:var(--surface-hover)">http://127.0.0.1:${st.server.port}/mcp · transport: streamable-http</div>
+          <div class="caption muted" style="margin:10px 0 6px">在宿主里这样配（令牌在「鉴权与令牌」生成）：</div>
+          <div class="card mono caption" style="padding:10px 12px;background:var(--surface-hover);white-space:pre-wrap">{ "mcpServers": { "wechat": {
+  "url": "http://127.0.0.1:${st.server.port}/mcp",
+  "headers": { "Authorization": "Bearer &lt;令牌&gt;" } } } }</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px">
+            ${['search_messages', 'list_chats', 'get_thread', 'list_contacts', 'get_mentions', 'suggest_reply', 'get_ontology', 'tag_chat'].map(t => `<span class="chip mono">${t}</span>`).join('')}
+          </div>
+        </div>
+        <div class="card" style="padding:16px">
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">${icon('Terminal', 16)}<span class="title-sm">CLI</span></div>
+          <div class="card mono caption" style="padding:10px 12px;background:var(--surface-hover);white-space:pre-wrap">node bin/wx login --token &lt;令牌&gt;
+node bin/wx search "联调" --limit 20
+node bin/wx chats --tag CBS --json
+node bin/wx suggest --chat &lt;会话id&gt;
+node bin/wx export --type messages --out ./out.csv</div>
+        </div>
+      </div>`;
+  } else if (sec === 'auth') {
+    html = `
+      <div class="section"><h2>鉴权与令牌</h2>
+        <p class="desc">页面登录用本机密码；MCP / CLI 用独立令牌，可分别轮换与吊销。</p>
+        ${S.newToken ? `<div class="banner" style="margin-bottom:12px">新令牌（只显示这一次）：<span class="mono">${esc(S.newToken)}</span>
+          <button class="btn btn-sm" data-act="copyTok" style="margin-left:8px">复制</button></div>` : ''}
+        <div class="card" style="padding:4px 16px;margin-bottom:12px">
+          <div class="checkline">${icon('Lock', 15)}<span>页面登录</span><span class="sp"></span><span class="chip success">已启用</span>
+            <button class="btn btn-sm" data-act="chpw">修改密码</button></div>
+          <div class="checkline">${icon('ShieldCheck', 15)}<span>会话有效期</span><span class="sp"></span><span class="caption muted">12 小时 · 空闲 30 分钟锁定</span></div>
+        </div>
+        <div class="card" style="overflow:hidden">
+          <table class="table"><thead><tr><th>名称</th><th>作用域</th><th>令牌</th><th>最近使用</th><th></th></tr></thead>
+          <tbody>${tokens.map(t => `<tr><td>${esc(t.name)}</td>
+            <td>${t.scopes.map(x => `<span class="chip ${x === 'write' ? 'warning' : ''}">${x}</span>`).join(' ')}</td>
+            <td class="mono caption muted">${esc(t.prefix)}</td>
+            <td class="caption muted">${t.lastUsed ? rel(new Date(t.lastUsed).getTime() / 1000) : '未使用'}</td>
+            <td style="text-align:right"><button class="btn btn-sm btn-danger" data-revoke="${t.id}">吊销</button></td></tr>`).join('')
+              || '<tr><td colspan="5" class="muted caption" style="padding:16px">还没有令牌</td></tr>'}</tbody></table>
+        </div>
+        <div style="margin-top:14px">
+          <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px">
+            <input class="input" id="tkName" placeholder="令牌名称" style="width:200px">
+            <button class="btn btn-sm" data-act="tkRead">只读预设</button>
+            <button class="btn btn-sm" data-act="tkAll">全选</button>
+            <button class="btn btn-sm" data-act="tkNone">清空</button>
+            <span style="flex:1"></span>
+            <button class="btn btn-primary btn-sm" data-act="newTok">${icon('Plus', 14)} 生成令牌</button>
+          </div>
+          <div class="scope-grid" id="scopeGrid">
+            ${(S.scopeGroups || []).map(g => `<div class="scope-group"><h6>${esc(g.name)}</h6>
+              ${g.items.map(i => `<label class="scope-item"><input type="checkbox" data-scope="${i.key}" ${['chats.read','messages.read','contacts.read','mentions.read','insights.read','ontology.read','persona.read'].includes(i.key) ? 'checked' : ''}> ${esc(i.name)}</label>`).join('')}
+            </div>`).join('')}
+          </div>
+          <div class="caption muted" style="margin-top:8px">每个能力单独授权。旧令牌的 read / write 会自动展开成对应集合。</div>
+        </div>
+      </div>`;
+  } else if (sec === 'models') {
+    const mv = S.models || { providers: [], routes: {}, fallback: [], protocols: [], purposes: [] };
+    const cur = mv.providers.find(p => p.id === S.mdPick) || mv.providers[0] || {};
+    const opts = (arr, v) => arr.map(x => ({ v: x.v, label: x.label }));
+    html = `
+      <div class="section"><h2>自定义模型</h2>
+        <p class="desc">对齐业界约定：Provider ID 永久、一个 Provider 只说一种协议、Base URL 自带版本前缀、凭据用引用（钥匙串 / 环境变量 / 本机），接口不回传明文。</p>
+        <div class="card" style="padding:16px;display:flex;flex-direction:column;gap:12px;max-width:620px">
+          ${ddHtml('mdPick', [{ v: '', label: '＋ 新建 Provider' }].concat(mv.providers.map(p => ({ v: p.id, label: p.name + ' · ' + p.id }))), cur.id || '', { style: 'width:100%' })}
+          <div class="grid2">
+            <div class="field"><label>Provider ID（永久）</label><input class="input" id="mdId2" value="${esc(cur.id || '')}" placeholder="bailian" ${cur.id ? 'readonly' : ''}></div>
+            <div class="field"><label>显示名</label><input class="input" id="mdName" value="${esc(cur.name || '')}" placeholder="百炼兼容"></div>
+          </div>
+          <div class="field"><label>API 协议</label>
+            ${ddHtml('mdProto', opts((mv.protocols || []).map(p => ({ v: p.id, label: p.name })), cur.protocol), cur.protocol || 'openai-completions', { style: 'width:100%' })}</div>
+          <div class="field"><label>Base URL（含版本前缀）</label><input class="input" id="mdUrl" value="${esc(cur.baseUrl || '')}" placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1"></div>
+          <div class="grid2">
+            <div class="field"><label>凭据方式</label>
+              ${ddHtml('mdKeyKind', [{ v: 'keychain', label: '系统钥匙串（推荐）' }, { v: 'env', label: '环境变量引用' }, { v: 'inline', label: '本机文件 0600' }], cur.keyKind || 'keychain', { style: 'width:100%' })}</div>
+            <div class="field"><label>凭据 / 变量名</label><input class="input" id="mdKey" type="password" placeholder="${cur.keyHint ? '已存 ' + esc(cur.keyHint) + '，留空不改' : 'sk-… 或 DASHSCOPE_API_KEY'}"></div>
+          </div>
+          <div class="field"><label>模型 ID（可先填一个，再点发现）</label><input class="input" id="mdModel" value="${esc((cur.models && cur.models[0] && cur.models[0].id) || '')}" placeholder="qwen-plus"></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn btn-primary btn-sm" data-act="saveModel">保存</button>
+            <button class="btn btn-sm" data-act="discoverModel">${icon('Search', 13)} 发现模型</button>
+            <button class="btn btn-sm" data-act="testModel">${icon('Zap', 13)} 测试连通</button>
+            ${cur.id ? '<button class="btn btn-sm btn-danger" data-act="delModel">删除</button>' : ''}
+          </div>
+          ${cur.lastTest ? `<div class="caption" style="color:${cur.lastTest.ok ? 'var(--muted-foreground)' : 'var(--destructive)'}">上次测试：${cur.lastTest.ok ? '可用 ' + cur.lastTest.ms + 'ms · ' + esc(cur.lastTest.model || '') : '失败 ' + esc(cur.lastTest.error || '')}</div>` : ''}
+          ${(cur.models || []).length ? `<div><div class="caption muted" style="margin-bottom:6px">模型目录 ${cur.models.length} 个</div>
+            <div class="tagbox">${cur.models.slice(0, 24).map(m => `<button class="chip" data-setdefault="${esc(m.id)}" title="设为默认">${esc(m.label || m.id)}</button>`).join('')}</div></div>` : ''}
+        </div>
+      </div>
+      <div class="section">
+        <h2>按用途路由</h2>
+        <p class="desc">不同用途走不同模型；未设置的用途回落 default。失败时按回退链依次重试。</p>
+        <div class="card" style="overflow:hidden">
+          <table class="table"><thead><tr><th>用途</th><th>Provider</th><th>模型</th></tr></thead>
+          <tbody>${(mv.purposes || ['default']).map(pu => {
+            const r = (mv.routes || {})[pu] || {};
+            const prov = mv.providers.find(p => p.id === r.provider);
+            return `<tr><td>${esc({ default: '默认', summary: '会话总结', draft: '回复草稿', persona: '人设' }[pu] || pu)}</td>
+              <td>${ddHtml('rt_' + pu, [{ v: '', label: '未设置' }].concat(mv.providers.map(p => ({ v: p.id, label: p.name }))), r.provider || '', { sm: true, style: 'width:150px' })}</td>
+              <td>${ddHtml('rm_' + pu, [{ v: '', label: '自动取首个' }].concat(((prov && prov.models) || []).map(m => ({ v: m.id, label: m.label || m.id }))), r.model || '', { sm: true, style: 'width:190px' })}</td></tr>`;
+          }).join('')}</tbody></table>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;margin-top:12px">
+          <span class="caption muted">回退链</span>
+          <input class="input" id="fbIds" value="${esc((mv.fallback || []).join(','))}" placeholder="provider id，逗号分隔" style="flex:1">
+          <button class="btn btn-sm" data-act="saveFallback">保存回退</button>
+        </div>
+        <div class="caption muted" style="margin-top:10px">模型侧计费走 provider 账户；带 -tp 后缀的模型走 Token Plan 额度，改计费方式不会回写这里的配置。</div>
+      </div>`;
+  } else if (sec === 'cli') {
+    html = `
+      <div class="section"><h2>qoder-cli 账号</h2>
+        <p class="desc">这里只做本机 CLI 的账号与运行时状态查看、切换入口；登录本身要在终端完成设备码流程。</p>
+        <div class="card" style="padding:4px 16px;margin-bottom:12px">
+          <div class="checkline">${icon('Terminal', 15)}<span>国际版</span><span class="sp"></span><span class="mono caption muted">qodercli</span></div>
+          <div class="checkline">${icon('Terminal', 15)}<span>CN 版</span><span class="sp"></span><span class="mono caption muted">qoderclicn</span></div>
+        </div>
+        <div class="card mono caption" style="padding:10px 12px;background:var(--surface-hover);white-space:pre-wrap">qodercli --list-models          # 看当前账号可用模型
+qoderclicn --list-models
+qoderclicn --strict-mcp-config --print "..."   # 无头调用，避开全局 MCP 交互卡死</div>
+        <div class="caption muted" style="margin-top:10px">切换账号需要重新登录（设备码），不能在这里代填凭据。两个版本的登录态互不相通。</div>
+      </div>`;
+  } else if (sec === 'audit') {
+    const a = S.audit || { total: 0, items: [] };
+    html = `
+      <div class="section"><h2>日志审计</h2>
+        <p class="desc">所有写操作与敏感读取（导出 / 媒体 / 审计本身）都留一条记录，含主体、动作、对象、结果。</p>
+        <div style="display:flex;gap:8px;margin-bottom:12px;align-items:center">
+          ${searchHtml('auq', S.auditQ || '', '搜索动作 / 对象', { sm: true, style: 'width:240px' })}
+          <span class="caption muted">共 ${a.total} 条</span><span style="flex:1"></span>
+          <button class="btn btn-sm" data-act="auditExport">${icon('Download', 13)} 导出 CSV</button>
+        </div>
+        <div class="card" style="overflow:hidden">
+          <table class="table"><thead><tr><th>时间</th><th>主体</th><th>动作</th><th>对象</th><th>结果</th></tr></thead>
+          <tbody>${a.items.map(x => `<tr><td class="mono caption">${esc((x.at || '').slice(5, 19).replace('T', ' '))}</td>
+            <td class="caption">${esc(x.actor || '')}</td><td class="mono caption">${esc(x.action || '')}</td>
+            <td class="caption muted">${esc(x.target || x.need || '')}</td>
+            <td>${x.ok === false ? '<span class="chip danger">失败</span>' : '<span class="chip success">ok</span>'}</td></tr>`).join('')
+            || '<tr><td colspan="5" class="caption muted" style="padding:16px">还没有记录</td></tr>'}</tbody></table>
+        </div>
+      </div>`;
+  } else if (sec === 'update') {
+    const u = S.upd || { config: {}, current: '' };
+    const c = u.config || {};
+    const r = S.updResult;
+    html = `
+      <div class="section"><h2>软件更新</h2>
+        <p class="desc">两条通道，替换前都要你确认。release 走 GitHub Releases 产物并校验 Ed25519 签名；source 走 git fast-forward。</p>
+        <div class="card" style="padding:4px 16px;margin-bottom:12px">
+          <div class="checkline"><span>当前版本</span><span class="sp"></span><span class="mono caption">${esc(u.current || '')}</span></div>
+          <div class="checkline"><span>通道</span><span class="sp"></span>
+            ${ddHtml('upMode', [{ v: 'release', label: 'GitHub 产物' }, { v: 'source', label: '源码 git pull' }], c.mode || 'release', { sm: true, style: 'width:150px' })}</div>
+          <div class="checkline"><span>仓库 owner/name</span><span class="sp"></span><input class="input" id="upRepo" value="${esc(c.repo || '')}" placeholder="owner/name" style="width:240px;height:26px"></div>
+          <div class="checkline"><span>分支（源码通道）</span><span class="sp"></span><input class="input" id="upBranch" value="${esc(c.branch || 'main')}" style="width:120px;height:26px"></div>
+          <div class="checkline"><span>检查间隔</span><span class="sp"></span><input class="input" id="upIv" type="number" value="${c.intervalHours || 24}" style="width:64px;height:26px"><span class="caption muted">小时</span></div>
+          <div class="checkline"><span>自动下载（仍不自动安装）</span><span class="sp"></span><input type="checkbox" id="upAuto" ${c.autoDownload ? 'checked' : ''}></div>
+          <div class="checkline"><span>Ed25519 公钥</span><span class="sp"></span><input class="input" id="upKey" value="${esc(c.publicKey || '')}" placeholder="base64 SPKI；留空则拒绝安装" style="width:240px;height:26px"></div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-primary btn-sm" data-act="upSave">保存配置</button>
+          <button class="btn btn-sm" data-act="upCheck">${icon('RefreshCw', 13)} 检查更新</button>
+          ${r && r.available && c.mode === 'release' ? '<button class="btn btn-sm" data-act="upDown">下载并校验</button>' : ''}
+          ${r && r.available && c.mode === 'source' ? '<button class="btn btn-sm btn-danger" data-act="upApply">拉取源码（需重启）</button>' : ''}
+        </div>
+        ${r ? `<div class="card" style="padding:12px 16px;margin-top:12px">
+          <div class="caption">${r.skipped ? esc(r.skipped) : (r.available ? `有新版 ${esc(r.latest || '')}${r.behind != null ? '（落后 ' + r.behind + ' 个提交）' : ''}` : '已是最新')}</div>
+          ${r.verified ? `<div class="caption" style="color:${r.verified.ok ? 'var(--success)' : 'var(--destructive)'}">签名：${r.verified.ok ? '通过' : esc(r.verified.reason || '失败')}</div>` : ''}
+          ${r.error ? `<div class="caption" style="color:var(--destructive)">${esc(r.error)}</div>` : ''}
+          ${r.notes ? `<div class="caption muted" style="margin-top:6px;white-space:pre-wrap">${esc(r.notes)}</div>` : ''}
+        </div>` : ''}
+        ${u.staged ? `<div class="caption muted" style="margin-top:10px">已暂存 ${esc(u.staged.version)}：${(u.staged.files || []).map(f => esc(f.name)).join(' / ')}（未安装）</div>` : ''}
+      </div>`;
+  } else if (sec === 'auto') {
+    const rc = S.rc || { guard: {}, execution: {}, failover: {}, chats: {} };
+    const g = rc.guard;
+    const ovKeys = Object.keys(rc.chats || {});
+    const nameOf = (u) => { const c = (S.rcChats || []).find(x => x.username === u); return c ? c.name : u; };
+    const num = (id, v, w) => `<input class="input" id="${id}" type="number" value="${v}" style="width:${w || 64}px;height:26px">`;
+    html = `
+      <div class="section"><h2>自动回复</h2>
+        <p class="desc">结构参照 agent-twins：全局闸门 + 按会话覆盖，缺省字段继承全局。干跑只记录不真发。</p>
+        <div class="card" style="padding:4px 16px;margin-bottom:12px">
+          <div class="checkline">${icon('Send', 15)}<span>全局模式</span><span class="sp"></span>
+            ${ddHtml('rcMode', [['off', '关闭（只出草稿）'], ['confirm', '需人工确认'], ['auto', '自动']].map(([v, l]) => ({ v, label: l })), rc.mode, { sm: true, style: 'width:170px' })}</div>
+          <div class="checkline">${icon('Eye', 15)}<span>干跑（不真发，只记审计）</span><span class="sp"></span>
+            <label class="caption" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="rcDry" ${rc.dryRun ? 'checked' : ''}> 开启</label></div>
+        </div>
+        <div class="card" style="padding:4px 16px;margin-bottom:12px">
+          <div class="checkline"><span>静默时段</span><span class="sp"></span>${num('gQs', (g.quietHours || [23, 8])[0], 56)}${num('gQe', (g.quietHours || [23, 8])[1], 56)}<span class="caption muted">点</span></div>
+          <div class="checkline"><span>最小间隔 / 每日上限</span><span class="sp"></span>${num('gGap', g.minIntervalSeconds)}${num('gCap', g.dailyLimit)}<span class="caption muted">秒 / 条</span></div>
+          <div class="checkline"><span>草稿字数上限</span><span class="sp"></span>${num('gMax', g.maxChars, 72)}</div>
+          <div class="checkline"><span>聚合窗口 / 窗口内最多条数</span><span class="sp"></span>${num('gAgg', g.aggregateWindowSeconds)}${num('gAggN', g.aggregateMaxMsgs)}<span class="caption muted">秒 / 条</span></div>
+          <div class="checkline"><span>首响延迟（不足则不抢答）</span><span class="sp"></span>${num('gFirst', g.firstResponseMinutes, 72)}<span class="caption muted">分钟，0=关</span></div>
+          <div class="checkline"><span>群内必须 @我</span><span class="sp"></span><input type="checkbox" id="gMention" ${g.requireMention ? 'checked' : ''}></div>
+          <div class="checkline"><span>敏感词硬门</span><span class="sp"></span><input class="input" id="gBlock" value="${esc((g.blockPatterns || []).join(','))}" style="width:240px;height:26px"></div>
+        </div>
+        <div class="card" style="padding:4px 16px;margin-bottom:12px">
+          <div class="checkline"><span>执行并发（全局 / 单会话）</span><span class="sp"></span>${num('eGlobal', rc.execution.globalConcurrency, 56)}${num('eChat', rc.execution.perChatConcurrency, 56)}</div>
+          <div class="checkline"><span>熔断阈值 / 冷却</span><span class="sp"></span>${num('fTh', rc.failover.breakerThreshold, 56)}${num('fCd', rc.failover.breakerCooldownSec, 72)}<span class="caption muted">次 / 秒</span></div>
+        </div>
+        <div style="display:flex;gap:8px;margin-bottom:16px">
+          <button class="btn btn-primary btn-sm" data-act="rcSave">保存全局</button>
+          <button class="btn btn-sm btn-danger" data-act="kill">急停并清空队列</button>
+          <span style="flex:1"></span><span class="caption muted">今日已发 ${snd.today}</span>
+        </div>
+      </div>
+      <div class="section">
+        <h2>按会话覆盖</h2>
+        <p class="desc">只写与全局不同的字段；留空即继承。内外群按群名推断，判不出的标 unknown 等你选。</p>
+        <div class="card" style="overflow:hidden">
+          <table class="table"><thead><tr><th>会话</th><th>生效模式</th><th>内外群</th><th>覆盖项</th><th></th></tr></thead>
+          <tbody>${ovKeys.length ? ovKeys.map(u => {
+            const o = rc.chats[u];
+            const eff = (S.rcEff || {})[u] || {};
+            return `<tr><td>${esc(nameOf(u))}</td>
+              <td><span class="chip">${esc(eff.mode || o.mode || 'inherit')}</span> <span class="caption muted">${eff.modeFrom === 'chat' ? '会话' : '全局'}</span></td>
+              <td>${esc(o.groupType || eff.groupType || 'unknown')}</td>
+              <td class="caption muted">${Object.keys(o.guard || {}).join(' / ') || '—'}${o.enabled === false ? ' · 已停用' : ''}</td>
+              <td style="text-align:right"><button class="btn btn-sm" data-rcedit="${esc(u)}">编辑</button>
+                <button class="btn btn-sm btn-ghost" data-rcdel="${esc(u)}">清除</button></td></tr>`;
+          }).join('') : '<tr><td colspan="5" class="caption muted" style="padding:16px">还没有会话级覆盖，全部走全局闸门。</td></tr>'}</tbody></table>
+        </div>
+        <div style="display:flex;gap:8px;margin-top:12px;align-items:center">
+          ${ddHtml('rcAdd', [{ v: '', label: '选一个会话…' }].concat((S.rcChats || []).slice(0, 200).map(c => ({ v: c.username, label: c.name }))), '', { sm: true, style: 'flex:1' })}
+          <button class="btn btn-sm btn-primary" data-act="rcAddGo">${icon('Plus', 13)} 添加覆盖</button>
+        </div>
+      </div>
+      <div class="section"><h2>发送审计</h2>
+        <div class="card" style="padding:4px 16px">${logs.length ? logs.map(l => `<div class="checkline">
+          <span class="mono caption">${esc(l.event)}</span><span class="sp"></span>
+          <span class="caption muted">${esc(l.chatName || l.chat || '')}${l.reason ? ' · ' + esc(l.reason) : ''}</span>
+          <span class="mono caption faint">${l.durationMs != null ? l.durationMs + 'ms · ' : ''}${esc((l.at || '').slice(11, 19))}</span></div>`).join('')
+          : '<div class="caption muted" style="padding:14px 0">还没有发送记录</div>'}</div>
+      </div>`;
+  } else if (sec === 'data') {
+    html = `
+      <div class="section"><h2>数据与同步</h2>
+        <div class="card" style="padding:4px 16px;margin-bottom:12px">
+          <div class="checkline">${icon('KeyRound', 15)}<span>密钥</span><span class="sp"></span><span class="caption muted">${st.keys ? st.keys.dbs + ' 个库 · 主口令已取得' : '未取得'}</span></div>
+          <div class="checkline">${icon('Database', 15)}<span>解密产物</span><span class="sp"></span><span class="caption muted">${st.decrypted.files} 文件 / ${(st.decrypted.bytes / 1048576).toFixed(1)} MB</span></div>
+          <div class="checkline">${icon('RefreshCw', 15)}<span>实时轮次 / 上轮耗时</span><span class="sp"></span><span class="caption muted mono">${(st.live && st.live.seq) || 0} · ${(st.live && st.live.lastMs) || '—'} ms</span></div>
+          <div class="checkline">${icon('Activity', 15)}<span>微信进程</span><span class="sp"></span><span class="chip ${st.wechatRunning ? 'success' : ''}">${st.wechatRunning ? '运行中' : '未运行'}</span></div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-primary btn-sm" data-act="sync">立即同步一轮</button>
+          <a class="btn btn-sm" href="/api/export?type=chats" download="chats.csv">导出会话 CSV</a>
+          <a class="btn btn-sm" href="/api/export?type=contacts" download="contacts.csv">导出联系人 CSV</a>
+          <button class="btn btn-sm" data-act="resetup">重新初始化</button>
+        </div>
+        <div class="caption muted" style="margin-top:12px">新消息延迟取决于微信自身 WAL checkpoint；链路本身一轮约 2 秒。</div>
+      </div>`;
+  } else {
+    html = `
+      <div class="section"><h2>外观</h2>
+        <div class="card" style="padding:4px 16px">
+          <div class="checkline">${icon(S.dark ? 'Moon' : 'Sun', 15)}<span>主题</span><span class="sp"></span>
+            <div class="seg" id="themeSeg"><button data-v="light" class="${!S.dark ? 'on' : ''}">浅色</button><button data-v="dark" class="${S.dark ? 'on' : ''}">深色</button></div></div>
+          <div class="checkline">${icon('Eye', 15)}<span>脱敏级别</span><span class="sp"></span>
+            <div class="seg" id="redactSeg">${[['off', '关'], ['light', '轻'], ['demo', '演示']].map(([v, l]) =>
+              `<button data-v="${v}" class="${(cfg.redact || 'off') === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+        </div>
+        <div class="caption muted" style="margin-top:12px">设计令牌取自 Multica 桌面端：三层表面、8px 半径阶梯、角色化字号、36px 行高。</div>
+      </div>`;
+  }
+  body.innerHTML = `<div class="content narrow">${html}</div>`;
+
+  bindActs({
+    copyTok: async () => { await navigator.clipboard.writeText(S.newToken); toast('已复制'); },
+    chpw: () => openPasswordDrawer(),
+    newTok: async () => {
+      const picked = $$('input[data-scope]:checked', body).map(x => x.dataset.scope);
+      if (!picked.length) return toast('至少选一个能力');
+      const r = await api('/api/auth/tokens', { method: 'POST', body: JSON.stringify({ name: $('#tkName').value || 'default', scopes: picked }) });
+      S.newToken = r.token; toast('令牌已生成'); renderTab();
+    },
+    tkRead: () => $$('input[data-scope]', body).forEach(x => x.checked = x.dataset.scope.endsWith('.read')),
+    tkAll: () => $$('input[data-scope]', body).forEach(x => x.checked = true),
+    tkNone: () => $$('input[data-scope]', body).forEach(x => x.checked = false),
+    saveModel: async () => {
+      const id = $('#mdId2').value.trim();
+      await api('/api/models', { method: 'POST', body: JSON.stringify({
+        id: id || undefined, name: $('#mdName').value, protocol: $('#mdProto').dataset.value,
+        baseUrl: $('#mdUrl').value, model: $('#mdModel').value,
+        keyKind: $('#mdKeyKind').dataset.value, apiKey: $('#mdKey').value,
+        envName: $('#mdKeyKind').dataset.value === 'env' ? $('#mdKey').value : undefined,
+      }) });
+      S.mdPick = id || S.mdPick; S.models = await api('/api/models'); toast('已保存'); renderTab();
+    },
+    discoverModel: async () => {
+      const id = $('#mdPick').dataset.value;
+      if (!id) return toast('先保存 Provider');
+      try { const r = await api('/api/models/discover', { method: 'POST', body: JSON.stringify({ id }) }); toast('发现 ' + r.count + ' 个模型'); }
+      catch (e) { toast(e.message); }
+      S.models = await api('/api/models'); renderTab();
+    },
+    saveFallback: async () => {
+      await api('/api/models/fallback', { method: 'POST', body: JSON.stringify({ ids: $('#fbIds').value.split(',').map(x => x.trim()).filter(Boolean) }) });
+      S.models = await api('/api/models'); toast('回退链已保存'); renderTab();
+    },
+    testModel: async () => {
+      const r = await api('/api/models/test', { method: 'POST', body: JSON.stringify({ id: $('#mdPick').dataset.value || null }) });
+      toast(r.ok ? ('可用 · ' + r.ms + 'ms · ' + r.sample) : ('失败：' + r.error));
+      renderTab();
+    },
+    delModel: async () => { await api('/api/models/remove', { method: 'POST', body: JSON.stringify({ id: $('#mdPick').dataset.value }) }); S.mdPick = null; S.models = await api('/api/models'); toast('已删除'); renderTab(); },
+    upSave: async () => {
+      await api('/api/update/config', { method: 'POST', body: JSON.stringify({
+        mode: $('#upMode').dataset.value, repo: $('#upRepo').value.trim(), branch: $('#upBranch').value.trim(),
+        intervalHours: Number($('#upIv').value), autoDownload: $('#upAuto').checked, publicKey: $('#upKey').value.trim(),
+      }) });
+      S.upd = await api('/api/update'); toast('已保存'); renderTab();
+    },
+    upCheck: async () => { S.updResult = await api('/api/update/check', { method: 'POST' }); toast('检查完成'); renderTab(); },
+    upDown: async () => {
+      try { const r = await api('/api/update/download', { method: 'POST', body: JSON.stringify({ result: S.updResult }) }); toast('已暂存 ' + r.version + '（未安装）'); }
+      catch (e) { toast(e.message); }
+      S.upd = await api('/api/update'); renderTab();
+    },
+    upApply: async () => {
+      try { const r = await api('/api/update/apply-source', { method: 'POST' }); toast('已拉取，需重启服务'); }
+      catch (e) { toast(e.message); }
+      renderTab();
+    },
+    auditExport: () => download('audit.csv', toCsv((S.audit.items || []).map(x => ({ 时间: x.at, 主体: x.actor, 动作: x.action, 对象: x.target || '', 结果: x.ok === false ? '失败' : 'ok' })))),
+    rcSave: async () => {
+      await api('/api/replyconfig', { method: 'POST', body: JSON.stringify({
+        mode: $('#rcMode').dataset.value, dryRun: $('#rcDry').checked,
+        guard: {
+          quietHours: [Number($('#gQs').value), Number($('#gQe').value)],
+          minIntervalSeconds: Number($('#gGap').value), dailyLimit: Number($('#gCap').value),
+          maxChars: Number($('#gMax').value), aggregateWindowSeconds: Number($('#gAgg').value),
+          aggregateMaxMsgs: Number($('#gAggN').value), firstResponseMinutes: Number($('#gFirst').value),
+          requireMention: $('#gMention').checked,
+          blockPatterns: $('#gBlock').value.split(',').map(x => x.trim()).filter(Boolean),
+        },
+        execution: { globalConcurrency: Number($('#eGlobal').value), perChatConcurrency: Number($('#eChat').value) },
+        failover: { breakerThreshold: Number($('#fTh').value), breakerCooldownSec: Number($('#fCd').value) },
+      }) });
+      toast('全局闸门已保存'); renderTab();
+    },
+    rcAddGo: () => { const u = $('#rcAdd').dataset.value; if (u) openReplyOverride(u); else toast('先选会话'); },
+    saveSend: async () => {
+      S.cfg = (await api('/api/config', { method: 'POST', body: JSON.stringify({ send: {
+        mode: $('#smode').dataset.value, dailyLimit: Number($('#scap').value), minIntervalSec: Number($('#sgap').value),
+        window: [Number($('#sfrom').value), Number($('#sto').value)],
+      } }) })).config;
+      toast('策略已保存'); renderTab();
+    },
+    kill: async () => { const r = await api('/api/send/kill', { method: 'POST' }); toast('已急停，取消 ' + r.cancelled + ' 条'); S.cfg = await api('/api/config'); renderTab(); },
+    sync: async () => { const r = await api('/api/live/check', { method: 'POST' }); toast(r.changed ? '已同步 ' + r.ms + 'ms' : '没有变化'); renderTab(); },
+    resetup: () => { S.route = 'setup'; S.step = 0; S.job = null; render(); },
+  }, body);
+  $$('[data-revoke]', body).forEach(b => b.onclick = async () => {
+    await api('/api/auth/tokens/revoke', { method: 'POST', body: JSON.stringify({ id: b.dataset.revoke }) });
+    toast('已吊销'); renderTab();
+  });
+  bindDd('upMode', () => {});
+  bindDd('mdPick', (v) => { S.mdPick = v || null; renderTab(); });
+  bindDd('mdProto', () => {});
+  bindDd('mdKeyKind', () => {});
+  for (const pu of (S.models.purposes || [])) {
+    bindDd('rt_' + pu, async (v) => {
+      await api('/api/models/route', { method: 'POST', body: JSON.stringify({ purpose: pu, provider: v || null, model: ($('#rm_' + pu) || {}).dataset ? $('#rm_' + pu).dataset.value : '' }) });
+      S.models = await api('/api/models'); toast('路由已保存'); renderTab();
+    });
+    bindDd('rm_' + pu, async (v) => {
+      const prov = $('#rt_' + pu).dataset.value;
+      if (!prov) return toast('先选 Provider');
+      await api('/api/models/route', { method: 'POST', body: JSON.stringify({ purpose: pu, provider: prov, model: v }) });
+      S.models = await api('/api/models'); toast('路由已保存'); renderTab();
+    });
+  }
+  $$('[data-setdefault]', body).forEach(b => b.onclick = async () => {
+    const id = $('#mdPick').dataset.value;
+    await api('/api/models/route', { method: 'POST', body: JSON.stringify({ purpose: 'default', provider: id, model: b.dataset.setdefault }) });
+    S.models = await api('/api/models'); toast('已设为默认'); renderTab();
+  });
+  bindDd('rcMode', () => {});
+  bindDd('rcAdd', () => {});
+  $$('[data-rcedit]', body).forEach(b => b.onclick = () => openReplyOverride(b.dataset.rcedit));
+  $$('[data-rcdel]', body).forEach(b => b.onclick = async () => {
+    await api('/api/replyconfig/chat/remove', { method: 'POST', body: JSON.stringify({ chat: b.dataset.rcdel }) });
+    toast('已清除覆盖'); renderTab();
+  });
+  bindSearch('auq', (v) => { S.auditQ = v; renderTab(); });
+  const ts = $('#themeSeg');
+  if (ts) ts.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; if ((b.dataset.v === 'dark') !== S.dark) toggleTheme(); };
+  const rs = $('#redactSeg');
+  if (rs) rs.onclick = async (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    S.cfg = (await api('/api/config', { method: 'POST', body: JSON.stringify({ redact: b.dataset.v }) })).config;
+    toast('脱敏已切换'); renderTab();
+  };
+}
+
+async function openReplyOverride(u) {
+  const eff = await api('/api/replyconfig/effective?chat=' + encodeURIComponent(u));
+  const rc = S.rc || { chats: {} };
+  const o = (rc.chats || {})[u] || {};
+  const og = o.guard || {};
+  const f = (k, label, ph, w) => `<div class="field"><label>${label}</label>
+    <input class="input" id="ov_${k}" type="number" value="${og[k] != null ? og[k] : ''}" placeholder="继承 ${eff.guard[k]}${ph ? ' ' + ph : ''}"></div>`;
+  openDrawer(`
+    <button class="btn btn-sm btn-ghost close">关闭</button>
+    <h4>${esc(eff.username)}</h4>
+    <div class="sub">只填与全局不同的字段；留空即继承。当前生效模式 ${esc(eff.mode)}（${eff.modeFrom === 'chat' ? '会话' : '全局'}）</div>
+    <div class="field"><label>启用</label>
+      <label class="caption" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="ovEnabled" ${o.enabled === false ? '' : 'checked'}> 允许对这个会话自动回复</label></div>
+    <div class="field"><label>模式</label>
+      ${ddHtml('ovMode', [['inherit', '继承全局'], ['off', '关闭'], ['confirm', '需确认'], ['auto', '自动']].map(([v, l]) => ({ v, label: l })), o.mode || 'inherit', { style: 'width:100%' })}</div>
+    <div class="field"><label>内外群</label>
+      ${ddHtml('ovType', [['unknown', '未判定'], ['internal', '内部'], ['external', '外部/客户']].map(([v, l]) => ({ v, label: l })), o.groupType || eff.groupType, { style: 'width:100%' })}
+      <div class="caption muted" style="margin-top:4px">按群名推断为 ${esc(eff.groupType)}${eff.groupTypeFrom === 'inferred' ? '（推断）' : '（人工）'}</div></div>
+    <div class="field"><label>我在群里的显示名</label><input class="input" id="ovRobot" value="${esc(o.robotDisplayName || '')}" placeholder="${eff.detectedAlias ? '自动检测：' + esc(eff.detectedAlias) : '未检出，可手填'}">
+      <div class="caption muted" style="margin-top:4px">${eff.detectedAlias ? `自动检测「${esc(eff.detectedAlias)}」（${eff.detectedAliasVotes || 0} 票：被 @ 后 30 分钟内我接着发言）` : '本机没存群昵称，样本不足未检出'}${eff.robotDisplayNameFrom === 'chat' ? ' · 当前用人工值' : ''}</div></div>
+    ${f('firstResponseMinutes', '首响延迟（分钟）', '0=关')}
+    ${f('aggregateWindowSeconds', '聚合窗口（秒）')}
+    ${f('minIntervalSeconds', '最小间隔（秒）')}
+    ${f('dailyLimit', '每日上限（条）')}
+    ${f('maxChars', '字数上限')}
+    <div class="field"><label>备注</label><textarea class="input" id="ovNote">${esc(o.note || '')}</textarea></div>
+    <div class="actions"><button class="btn btn-primary" id="ovSave">保存覆盖</button></div>`);
+  bindDd('ovMode', () => {});
+  bindDd('ovType', () => {});
+  $('#ovSave').onclick = async () => {
+    const guard = {};
+    for (const k of ['firstResponseMinutes', 'aggregateWindowSeconds', 'minIntervalSeconds', 'dailyLimit', 'maxChars']) {
+      const v = $('#ov_' + k).value;
+      if (v !== '') guard[k] = Number(v);
+    }
+    await api('/api/replyconfig/chat', { method: 'POST', body: JSON.stringify({ chat: u, patch: {
+      enabled: $('#ovEnabled').checked, mode: $('#ovMode').dataset.value,
+      groupType: $('#ovType').dataset.value, robotDisplayName: $('#ovRobot').value.trim(),
+      note: $('#ovNote').value.trim(), guard,
+    } }) });
+    toast('覆盖已保存'); closeDrawer(); renderTab();
+  };
+}
+
+function openPasswordDrawer() {
+  openDrawer(`
+    <button class="btn btn-sm btn-ghost close">关闭</button>
+    <h4>修改密码</h4><div class="sub">只影响页面登录，MCP / CLI 令牌不变。</div>
+    <div class="field"><label>当前密码</label><input class="input" id="p0" type="password"></div>
+    <div class="field"><label>新密码</label><input class="input" id="p1" type="password" placeholder="至少 8 位"></div>
+    <div class="field"><label>确认新密码</label><input class="input" id="p2" type="password"></div>
+    <div class="actions"><button class="btn btn-primary" id="psave">保存</button></div>`);
+  $('#psave').onclick = async () => {
+    if ($('#p1').value !== $('#p2').value) return toast('两次输入不一致');
+    try {
+      await api('/api/auth/password', { method: 'POST', body: JSON.stringify({ prev: $('#p0').value, password: $('#p1').value }) });
+      toast('已修改'); closeDrawer();
+    } catch (e) { toast(e.message); }
+  };
+}
+
+/* ------------------------------- 全局搜索 ------------------------------- */
+function openSearch() {
+  openDrawer(`
+    <button class="btn btn-sm btn-ghost close">关闭</button>
+    <h4>搜索</h4><div class="sub">会话 / 联系人 / 消息，回车打开第一条。</div>
+    <div class="field">${searchHtml('gq', '', '输入关键词')}</div>
+    <div id="gres"></div>`);
+  const box = $('#gres');
+  bindSearch('gq', (value) => {
+    const q = value.trim();
+    if (!q) { box.innerHTML = ''; return; }
+    (async () => {
+      const d = await api('/api/search/all?q=' + encodeURIComponent(q));
+      const grp = (title, arr, render) => arr.length ? `<div class="navgroup">${title}</div>${arr.map(render).join('')}` : '';
+      box.innerHTML = grp('会话', d.chats, c => `<button class="navitem" data-open="${esc(c.username)}">${icon('MessageSquare', 15)} ${esc(c.name)}</button>`)
+        + grp('联系人', d.contacts, c => `<button class="navitem" data-ct="${esc(c.username)}">${icon('Users', 15)} ${esc(c.name)}</button>`)
+        + grp('消息', d.messages, m => `<button class="navitem" data-open="${esc(m.chat)}" style="height:auto;padding:8px">
+            <span style="min-width:0"><span class="caption">${esc((m.text || '').slice(0, 46))}</span>
+            <span class="caption muted" style="display:block">${esc(m.chatName)} · ${fmtTime(m.ts, true)}</span></span></button>`)
+        || '<div class="caption muted" style="padding:12px 0">没有匹配结果</div>';
+      $$('[data-open]', box).forEach(b => b.onclick = () => { S.chat = b.dataset.open; S.tab = 'chats'; closeDrawer(); render(); });
+      $$('[data-ct]', box).forEach(b => b.onclick = () => { S.ctQuery = $('#gq').value; S.tab = 'contacts'; closeDrawer(); render(); });
+    })();
+  }, 220);
+  $('#gq').onkeydown = (e) => { if (e.key === 'Enter') { const f = box.querySelector('.navitem'); if (f) f.click(); } };
+}
+document.addEventListener('keydown', (e) => {
+  if (!(e.metaKey || e.ctrlKey) || S.route !== 'app') return;
+  if (e.key.toLowerCase() === 'k') { e.preventDefault(); openSearch(); return; }
+  // ⌘1…⌘8 直达各页，和侧栏顺序一致
+  const n = Number(e.key);
+  if (n >= 1 && n <= TABS.length) { e.preventDefault(); S.tab = TABS[n - 1].id; render(); }
+});
+
+function togglePanel() {
+  S.panelOff = !S.panelOff;
+  localStorage.setItem('wx.panelOff', S.panelOff ? '1' : '0');
+  const shell = $('#appShell');
+  if (shell) shell.classList.toggle('panel-off', S.panelOff);
+}
+function toggleAside() {
+  S.asideOff = !S.asideOff;
+  localStorage.setItem('wx.asideOff', S.asideOff ? '1' : '0');
+  const shell = $('#appShell');
+  if (shell) shell.classList.toggle('aside-off', S.asideOff);
+}
+document.addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key === '\\' && S.route === 'app') {
+    e.preventDefault();
+    if (e.altKey) toggleAside(); else togglePanel();
+  }
+});
+
+/* --------------------------------- 主题 --------------------------------- */
+function toggleTheme() {
+  S.dark = !S.dark;
+  document.documentElement.classList.toggle('dark', S.dark);
+  localStorage.setItem('wx.theme', S.dark ? 'dark' : 'light');
+  render();
+}
+
+/* --------------------------------- SSE --------------------------------- */
+let es = null;
+function connectSse() {
+  if (es) { es.close(); es = null; }
+  if (new URLSearchParams(location.search).has('noSSE')) return;
+  es = new EventSource('/api/live/stream');
+  es.addEventListener('open', () => {
+    const chip = $('#liveChip');
+    if (chip) { chip.className = 'chip success'; chip.innerHTML = icon('Activity', 12) + ' 实时'; }
+  });
+  es.addEventListener('change', () => {
+    toast('有新数据');
+    if (['overview', 'need', 'replies'].includes(S.tab)) renderTab();
+  });
+  es.addEventListener('error', () => {
+    const chip = $('#liveChip');
+    if (chip) { chip.className = 'chip'; chip.innerHTML = icon('Activity', 12) + ' 离线'; }
+  });
+}
+
+/* --------------------------------- 启动 --------------------------------- */
+function render() {
+  if (S.route === 'login') viewLogin();
+  else if (S.route === 'setup') viewSetup();
+  else if (S.route === 'app') viewApp();
+}
+
+async function boot() {
+  document.documentElement.classList.toggle('dark', S.dark);
+  const a = await api('/api/auth/status');
+  S.auth = a;
+  if (!a.initialized) S.route = 'setup';
+  else if (!a.authenticated) S.route = 'login';
+  else if (!a.hasData) S.route = 'setup';
+  else { S.route = 'app'; S.cfg = await api('/api/config'); }
+  render();
+  if (S.route === 'app') connectSse();
+}
+
+boot().catch(e => {
+  root.innerHTML = `<div class="auth-wrap">${stateBlock({ err: true, title: '启动失败', desc: e.message, actions: [{ id: 'r', label: '重试', primary: true }] })}</div>`;
+  bindActs({ r: () => boot() });
+});

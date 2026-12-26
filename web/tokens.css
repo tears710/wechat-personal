@@ -1,0 +1,139 @@
+/* 设计令牌：取自 Multica 桌面端 @multica/ui/styles/tokens.css（oklch 原值）。
+   外壳 app-shell / 页布 page-canvas / 表面 surface 三层，半径以 8px 为基准的阶梯，
+   字号按角色命名（micro/caption/label/body/title/display），行高 36px。 */
+
+:root {
+  color-scheme: light;
+
+  --font-ui: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif;
+  --font-mono: "Geist Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* 字号阶梯（角色命名，每个自带行高） */
+  --text-micro: 11px;   --lh-micro: 15px;
+  --text-caption: 12px; --lh-caption: 16px;
+  --text-label: 13px;   --lh-label: 18px;
+  --text-body: 14px;    --lh-body: 20px;
+  --text-body-lg: 15px; --lh-body-lg: 22px;
+  --text-title-sm: 16px; --lh-title-sm: 24px;
+  --text-title: 18px;   --lh-title: 28px;
+  --text-title-lg: 20px; --lh-title-lg: 28px;
+  --text-display-sm: 24px; --lh-display-sm: 32px;
+  --text-display: 36px; --lh-display: 40px;
+
+  /* 半径阶梯：基准 8px */
+  --radius: 0.5rem;
+  --radius-xs: calc(var(--radius) * 0.375);
+  --radius-sm: calc(var(--radius) * 0.5);
+  --radius-md: calc(var(--radius) * 0.75);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.5);
+  --radius-2xl: calc(var(--radius) * 2);
+  --radius-pill: 999px;
+
+  /* 表面三层 */
+  --app-shell: oklch(0.964435 0.001327 286.375);
+  --page-canvas: oklch(0.988087 0 0);
+  --surface: oklch(1 0 0);
+  --surface-raised: oklch(1 0 0);
+  --surface-hover: oklch(0.967 0.001 286.375);
+  --surface-selected: oklch(0.95 0.002 286.375);
+  --surface-border: oklch(0.92 0.004 286.32);
+  --surface-shadow: 0 1px 2px rgb(15 23 42 / 0.04), 0 1px 1px rgb(15 23 42 / 0.03);
+  --floating-shadow: 0 16px 40px rgb(15 23 42 / 0.14), 0 3px 10px rgb(15 23 42 / 0.08);
+  --menu-shadow: 0 8px 24px rgb(15 23 42 / 0.08), 0 2px 6px rgb(15 23 42 / 0.05);
+
+  /* 文字 */
+  --foreground: oklch(0.141 0.005 285.823);
+  --muted-foreground: oklch(0.505 0.016 285.938);
+  --faint-foreground: oklch(0.606 0.016 285.938);
+
+  /* 交互 */
+  --primary: oklch(0.21 0.006 285.885);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.967 0.001 286.375);
+  --muted: oklch(0.967 0.001 286.375);
+  --accent: oklch(0.967 0.001 286.375);
+  --border: oklch(0.945 0.003 286.32);
+  --input: oklch(0.92 0.004 286.32);
+  --ring: oklch(0.705 0.015 286.067);
+
+  /* 品牌与语义 */
+  --brand: oklch(0.56079497 0.19449888 256.41258418);
+  --brand-foreground: oklch(0.985 0 0);
+  --success: oklch(0.55 0.16 145);
+  --warning: oklch(0.75 0.16 85);
+  --info: oklch(0.55 0.18 250);
+  --destructive: oklch(0.577 0.245 27.325);
+  --priority-high: oklch(0.68 0.18 50);
+
+  /* 图表：品牌色相派生，主序列锚定产品色 */
+  --chart-1: oklch(0.55 0.16 255);
+  --chart-2: oklch(0.66 0.13 255);
+  --chart-3: oklch(0.76 0.10 255);
+  --chart-4: oklch(0.85 0.06 255);
+  --chart-5: oklch(0.92 0.03 255);
+
+  /* 侧栏 */
+  --sidebar: oklch(0.964435 0.001327 286.375);
+  --sidebar-foreground: oklch(0.141 0.005 285.823);
+  --sidebar-accent: oklch(0.935 0.003 286.375);
+  --sidebar-border: oklch(0.92 0.004 286.32);
+
+  /* 控件几何 */
+  --button-height-sm: 1.75rem;
+  --button-height: 2rem;
+  --button-height-lg: 2.25rem;
+  --row-height: 36px;
+
+  --tooltip: oklch(0.21 0.006 285.885);
+  --scrollbar-thumb: oklch(0 0 0 / 10%);
+  --scrollbar-thumb-hover: oklch(0 0 0 / 18%);
+}
+
+.dark {
+  color-scheme: dark;
+  --app-shell: oklch(0.155 0.005 285.823);
+  --page-canvas: oklch(0.18 0.005 285.823);
+  --surface: oklch(0.21 0.006 285.885);
+  --surface-raised: oklch(0.235 0.007 285.885);
+  --surface-hover: oklch(0.274 0.006 286.033);
+  --surface-selected: oklch(0.3 0.006 286.033);
+  --surface-border: oklch(1 0 0 / 10%);
+  --surface-shadow: 0 1px 2px rgb(0 0 0 / 0.2), 0 1px 1px rgb(0 0 0 / 0.16);
+  --floating-shadow: 0 20px 48px rgb(0 0 0 / 0.46), 0 4px 12px rgb(0 0 0 / 0.28);
+  --menu-shadow: 0 10px 28px rgb(0 0 0 / 0.3), 0 2px 8px rgb(0 0 0 / 0.18);
+
+  --foreground: oklch(0.985 0 0);
+  --muted-foreground: oklch(0.705 0.015 286.067);
+  --faint-foreground: oklch(0.60 0.015 286.067);
+
+  --primary: oklch(0.92 0.004 286.32);
+  --primary-foreground: oklch(0.21 0.006 285.885);
+  --secondary: oklch(0.274 0.006 286.033);
+  --muted: oklch(0.274 0.006 286.033);
+  --accent: oklch(0.274 0.006 286.033);
+  --border: oklch(1 0 0 / 6%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.552 0.016 285.938);
+
+  --brand: oklch(0.62 0.19 256.41);
+  --success: oklch(0.72 0.16 145);
+  --warning: oklch(0.82 0.16 85);
+  --info: oklch(0.72 0.18 250);
+  --destructive: oklch(0.704 0.191 22.216);
+
+  --chart-1: oklch(0.72 0.16 255);
+  --chart-2: oklch(0.62 0.13 255);
+  --chart-3: oklch(0.52 0.10 255);
+  --chart-4: oklch(0.42 0.06 255);
+  --chart-5: oklch(0.32 0.03 255);
+
+  --sidebar: oklch(0.21 0.006 285.885);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.274 0.006 286.033);
+  --sidebar-border: oklch(1 0 0 / 10%);
+
+  --tooltip: oklch(0.3 0.006 286.033);
+  --scrollbar-thumb: oklch(1 0 0 / 12%);
+  --scrollbar-thumb-hover: oklch(1 0 0 / 20%);
+}

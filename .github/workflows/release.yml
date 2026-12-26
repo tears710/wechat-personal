@@ -1,0 +1,54 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Syntax check
+        run: |
+          for f in $(git ls-files '*.js'); do node --check "$f"; done
+      - name: Self-tests
+        run: |
+          node wxkey/sqlcipher4.js selftest
+          node wxkey/capture.js selftest
+      - name: Build desktop app
+        run: npm run desktop:pack
+      - name: Package assets
+        run: |
+          mkdir -p out
+          ditto -c -k --sequesterRsrc --keepParent "dist/个人数据台.app" out/wechat-personal-macos-arm64.zip
+          git archive --format=zip --prefix=wechat-personal/ HEAD -o out/wechat-personal-source.zip
+      - name: Sign manifest
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          if [ -z "$RELEASE_SIGNING_KEY" ]; then
+            echo "no signing key configured — publishing unsigned assets (updater will refuse to install)"
+            exit 0
+          fi
+          printf '%s' "$RELEASE_SIGNING_KEY" > /tmp/release-key.json
+          chmod 600 /tmp/release-key.json
+          node tools/sign-release.js sign \
+            --version "${GITHUB_REF_NAME#v}" \
+            --key /tmp/release-key.json \
+            --assets out/wechat-personal-macos-arm64.zip out/wechat-personal-source.zip \
+            --notes "$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME")" \
+            --out out/release-manifest.json
+          rm -f /tmp/release-key.json
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: out/*
+          generate_release_notes: true

@@ -1,0 +1,133 @@
+# wechat-personal
+
+**把本机微信桌面端数据变成可查询、可自进化的个人知识库——全程在你自己的机器上。**
+
+[English](README.md)
+
+解密 → 建模 → 实时感知 → 起草回复。无遥测、不上传聊天内容，全部只监听 `127.0.0.1`。
+
+> **范围。** 只读**你本人**在**本机**的账号。不 Hook 微信、不说微信网络协议、不采集他人设备。聊天记录含他人隐私，衍生数据怎么用、怎么分享由你负责。
+
+## 能做什么
+
+| 能力 | 说明 |
+| --- | --- |
+| 取密钥 | macOS：克隆容器、ad-hoc 重签副本、lldb 在 `CCKeyDerivationPBKDF` 断点采参、逐库 HMAC 校验。原容器只读，回滚已验证。 |
+| 解密 | SQLCipher 4 页级（4096 字节/页，reserve 80 = IV 16 + HMAC-SHA512 64）。 |
+| 数据管理 | 消息、联系人、群、会话 → 本地 SQLite。搜索、浏览、打标、分类覆盖、归档/忽略、备注、置顶、CSV 导出。 |
+| 个人本体 | `我 / 联系人 / 群 / 机构 / 项目`，关系**与动作**均由聊天记录推导。规则显式、可覆盖。 |
+| 关系强度 | 群↔我、联系人↔我 的可解释打分：参与度、双向平衡、回复时延、共同群、新鲜度。人工标签优先。 |
+| 需要我 | 识别要你回复的内容（催办/待确认/请求/提问/点名），带紧急度与等待时长。一键把草稿填进微信——**不发送**。 |
+| 人设 | 从你自己的消息孵化说话风格与事实记忆；自进化并留版本；`IDENTITY.md` / `SOUL.md` / `MEMORY.md` 可编辑、可切版本。 |
+| 脱敏 | `关 / 轻 / 演示`，服务端统一改写，导出与截图同样安全。脱敏开启时禁止发送。 |
+| 鉴权与审计 | 本机密码 + 会话 Cookie；MCP/CLI 用独立令牌，**按能力逐项授权**。所有写操作与敏感读取留痕。 |
+| 自动回复设置 | 按会话配置 + 全局闸门继承、干跑、每次尝试前重验、幂等键、失败熔断。 |
+| 模型接入 | 多协议（OpenAI Completions / Responses、Anthropic Messages、Ollama）、凭据引用（钥匙串/环境变量/本机）、模型发现、按用途路由与回退。 |
+| 入口 | Web 控制台、MCP Server、CLI——同一份数据、同一套令牌。 |
+| 桌面 | Rust + Tauri 壳；启动时拉起本地服务，退出时回收。 |
+
+## 快速开始
+
+环境要求：macOS 13+、Node >= 22、Xcode 命令行工具、微信桌面端 4.x。
+
+```bash
+# 0. 环境自检（只读）
+node wxkey/wxmac.js doctor
+
+# 1. 取密钥——会退出微信、克隆容器、跑重签副本
+node wxkey/wxmac.js prepare
+node wxkey/wxmac.js capture        # 可能需要扫码一次
+node wxkey/wxmac.js verify
+node wxkey/wxmac.js restore --relaunch
+
+# 2. 解密与构建
+node wxkey/wxmac.js decrypt
+node core/build.js
+
+# 3. 启动
+node live/server.js                # http://127.0.0.1:8788
+```
+
+首次打开时 Web 控制台会引导同样的步骤。任何一步失败都可用 `node wxkey/wxmac.js restore` 回滚。
+
+### 桌面版
+
+```bash
+npm run desktop:dev     # cargo run
+npm run desktop:pack    # dist/*.app  (release binary + Info.plist + icns + ad-hoc signature)
+```
+
+### 命令行
+
+```bash
+node bin/wx login --token <token>
+node bin/wx insights
+node bin/wx needme
+node bin/wx search "keyword" --limit 20
+node bin/wx chats --tag <tag> --json
+node bin/wx persona
+node bin/wx export --type messages --chat <id> --out ./out.csv
+```
+
+### MCP
+
+```json
+{ "mcpServers": { "wechat": {
+  "url": "http://127.0.0.1:8788/mcp",
+  "headers": { "Authorization": "Bearer <token>" } } } }
+```
+
+工具： `search_messages`, `list_chats`, `get_thread`, `list_contacts`, `get_mentions`, `list_needme`,
+`suggest_reply`, `summarize_chat`, `get_ontology`, `get_relations`, `set_relation`,
+`get_insights`, `get_persona`, `recall_memory`, `add_persona_fact`, `tag_chat`.
+写工具需要对应作用域。
+
+## 更新
+
+两条通道，替换任何东西前都要显式确认：
+
+- **release** —— 读 GitHub Releases 的 `release-manifest.json`，校验 **Ed25519** 签名与每个产物的 SHA-256，先暂存下载，再等你确认。
+- **source** —— 工作区干净时 `git pull --ff-only`，然后重建。
+
+在 设置 → 软件更新、`data/update.json` 或 `node bin/wx update config --repo owner/name` 配置。未配置公钥则拒绝安装。
+
+维护者签名一次发布：
+
+```bash
+node tools/sign-release.js keygen --out ~/.wechat-personal/release-key.json   # 私钥，永不提交
+node tools/sign-release.js sign --version 0.2.0 --key ~/.wechat-personal/release-key.json \
+  --assets out/*.zip --out out/release-manifest.json
+```
+
+把 `release-manifest.json` 和产物一起上传到 GitHub Release，并把打印出的公钥交给用户。仓库 secret `RELEASE_SIGNING_KEY` 存了私钥文件内容时，`release` 工作流会自动完成这一步。
+
+## 数据落点
+
+```
+data/                          派生快照、索引、配置、审计（0600，已 gitignore）
+~/.wechat-personal/private/    keys.json 与解密库（0600）
+```
+
+密钥与解密库永不进仓库，任何接口都不回传。
+
+## 已知限制
+
+- **图片**：微信 4.x 存成加密 `V2` 容器。本项目不破解、也不去 CDN 取，这类项如实标注不可用。视频封面、已下载的视频与文件可以正常看。
+- **语音**：silk 格式需转码后才能在浏览器播放。
+- **时效**：新消息要等微信自身 WAL checkpoint 才可见。链路本身一轮约 2 秒。
+- **取密钥**需要运行服务的进程具备「辅助功能」权限。
+
+## 自测
+
+```bash
+node wxkey/sqlcipher4.js selftest   # 加密 → 解密 → 逐字节比对 + HMAC
+node wxkey/capture.js selftest      # 用本地探针验证 lldb 采集链路（不碰微信）
+```
+
+## 参与贡献
+
+见 [CONTRIBUTING.md](CONTRIBUTING.md)。四条底线：本地优先、不伪造结果、对外动作必须人确认、写后读回验证。
+
+## 许可
+
+[MIT](LICENSE)

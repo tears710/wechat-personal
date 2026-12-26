@@ -1,0 +1,133 @@
+# wechat-personal
+
+**Turn your own local WeChat desktop data into a queryable, self-evolving personal knowledge base — entirely on your machine.**
+
+[简体中文](README.zh-CN.md)
+
+Decrypt → model → sense in real time → draft replies. No telemetry, no upload of chat content, everything binds to `127.0.0.1`.
+
+> **Scope.** This reads *your own* account on *your own* computer. It does not hook WeChat, does not speak the WeChat network protocol, and does not collect other people's devices. Chat history contains other people's privacy — you are responsible for how you use and share derived data.
+
+## What it does
+
+| Capability | Notes |
+| --- | --- |
+| Key capture | macOS: clone the app container, ad-hoc re-sign a copy, break on `CCKeyDerivationPBKDF` under lldb, verify per-database HMAC. Original container is read-only; rollback is verified. |
+| Decryption | SQLCipher 4 page-level (4096 B/page, reserve 80 = IV 16 + HMAC-SHA512 64). |
+| Data management | Messages, contacts, groups, sessions → local SQLite. Search, browse, tag, override category, archive/ignore, notes, pin, CSV export. |
+| Personal ontology | `me / person / group / org / project` with relations **and actions** derived from chat history. Rules are explicit and overridable. |
+| Relationship strength | Explainable scoring for group↔me and contact↔me: participation, two-way balance, reply latency, shared groups, freshness. Manual labels override. |
+| Needs me | Classifies what needs your reply (urge / confirm / request / question / mention), with urgency and waiting time. One click fills the draft into WeChat — **it does not send**. |
+| Persona | Incubates your writing style and fact memory from your own messages; self-evolves with version history; editable `IDENTITY.md` / `SOUL.md` / `MEMORY.md` with version switching. |
+| Redaction | `off / light / demo`, applied server-side so exports and screenshots are safe too. Sending is blocked while redaction is on. |
+| Auth & audit | Local password + session cookie; MCP/CLI use separate tokens with **per-capability scopes**. Every write and sensitive read is audited. |
+| Auto-reply settings | Per-chat config with global guard inheritance, dry-run, send-check before each attempt, idempotency keys, failure breaker. |
+| Model providers | Multi-protocol (OpenAI Completions / Responses, Anthropic Messages, Ollama), credential references (keychain / env / local), model discovery, per-purpose routing and fallback. |
+| Interfaces | Web console, MCP server, CLI — same data, same tokens. |
+| Desktop | Rust + Tauri shell; spawns the local service and reaps it on exit. |
+
+## Quick start
+
+Requirements: macOS 13+, Node >= 22, Xcode Command Line Tools, WeChat desktop 4.x.
+
+```bash
+# 0. Environment check (read-only)
+node wxkey/wxmac.js doctor
+
+# 1. Capture keys — quits WeChat, clones the container, runs a re-signed copy
+node wxkey/wxmac.js prepare
+node wxkey/wxmac.js capture        # may ask you to scan a QR once
+node wxkey/wxmac.js verify
+node wxkey/wxmac.js restore --relaunch
+
+# 2. Decrypt and build
+node wxkey/wxmac.js decrypt
+node core/build.js
+
+# 3. Run
+node live/server.js                # http://127.0.0.1:8788
+```
+
+The web console walks you through the same steps on first run. Any failure can be rolled back with `node wxkey/wxmac.js restore`.
+
+### Desktop app
+
+```bash
+npm run desktop:dev     # cargo run
+npm run desktop:pack    # dist/*.app  (release binary + Info.plist + icns + ad-hoc signature)
+```
+
+### CLI
+
+```bash
+node bin/wx login --token <token>
+node bin/wx insights
+node bin/wx needme
+node bin/wx search "keyword" --limit 20
+node bin/wx chats --tag <tag> --json
+node bin/wx persona
+node bin/wx export --type messages --chat <id> --out ./out.csv
+```
+
+### MCP
+
+```json
+{ "mcpServers": { "wechat": {
+  "url": "http://127.0.0.1:8788/mcp",
+  "headers": { "Authorization": "Bearer <token>" } } } }
+```
+
+Tools: `search_messages`, `list_chats`, `get_thread`, `list_contacts`, `get_mentions`, `list_needme`,
+`suggest_reply`, `summarize_chat`, `get_ontology`, `get_relations`, `set_relation`,
+`get_insights`, `get_persona`, `recall_memory`, `add_persona_fact`, `tag_chat`.
+Write tools require the matching scope.
+
+## Updates
+
+Two channels, both requiring explicit confirmation before anything is replaced:
+
+- **release** — reads `release-manifest.json` from GitHub Releases, verifies an **Ed25519** signature and per-asset SHA-256, stages the download, then waits for you to confirm.
+- **source** — `git pull --ff-only` on a clean working tree, then rebuild.
+
+Configure in Settings → Update, `data/update.json`, or `node bin/wx update config --repo owner/name`. Without a configured public key, installation is refused.
+
+Maintainers sign a release with:
+
+```bash
+node tools/sign-release.js keygen --out ~/.wechat-personal/release-key.json   # private key, never commit
+node tools/sign-release.js sign --version 0.2.0 --key ~/.wechat-personal/release-key.json \
+  --assets out/*.zip --out out/release-manifest.json
+```
+
+Upload `release-manifest.json` alongside the assets on the GitHub Release, and give users the printed public key. The `release` workflow does this automatically when the `RELEASE_SIGNING_KEY` repository secret holds the key file contents.
+
+## Data locations
+
+```
+data/                          derived snapshots, index, config, audit (0600, git-ignored)
+~/.wechat-personal/private/    keys.json and decrypted databases (0600)
+```
+
+Keys and decrypted databases never enter the repository and are never returned by any API.
+
+## Known limitations
+
+- **Images**: WeChat 4.x stores them in an encrypted `V2` container. This project does not break it and does not fetch from CDNs; such items are labelled unavailable. Video thumbnails, downloaded videos and files do work.
+- **Voice**: silk format needs transcoding before browser playback.
+- **Freshness**: new messages appear after WeChat's own WAL checkpoint. The pipeline itself takes ~2 s per round.
+- **Key capture** needs Accessibility permission for the process running the service.
+
+## Self-tests
+
+```bash
+node wxkey/sqlcipher4.js selftest   # encrypt → decrypt → byte-compare + HMAC
+node wxkey/capture.js selftest      # lldb capture chain against a local probe (never touches WeChat)
+```
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). The four ground rules: local-first, never fake a result, human-in-the-loop for outbound actions, read-back verification.
+
+## License
+
+[MIT](LICENSE)

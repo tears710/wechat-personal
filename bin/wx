@@ -1,0 +1,287 @@
+#!/usr/bin/env node
+'use strict';
+/*
+ * wx — 个人数据台命令行。与页面共用同一份本地数据与访问令牌。
+ *
+ *   wx login --token <令牌>        保存令牌到 ~/.wechat-personal/cli.json
+ *   wx status                      管线与数据概览
+ *   wx search <关键词> [--chat id] [--limit n]
+ *   wx chats [--tag t] [--type group|direct] [--limit n]
+ *   wx contacts [--q 词] [--relation 客户] [--limit n]
+ *   wx thread --chat <id> [--limit n]
+ *   wx mentions [--limit n]
+ *   wx suggest --chat <id> [--text "..."]
+ *   wx tag --chat <id> --tags a,b [--category 客户群] [--note "..."]
+ *   wx export --type messages|chats|contacts [--chat id] --out file.csv
+ *   wx insights / wx needme / wx fill --chat <id> --text "草稿"
+ *   wx persona / wx persona-export --out <dir> / wx persona-fact --text "..." [--pin]
+ *   wx relations [--kind group|person] [--limit n]
+ *   wx relation-set --kind person --key <id> --relation 家人 --importance 3
+ *   wx tokens / wx token-create --name n [--write] / wx token-revoke --id x
+ *   wx update [check|download|apply-source] / wx update config --repo owner/name
+ *
+ * 通用：--json 输出原始 JSON；--url 覆盖服务地址。
+ */
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const CONF = path.join(os.homedir(), '.wechat-personal', 'cli.json');
+const argv = process.argv.slice(2);
+const cmd = argv[0];
+
+function flag(name, dflt) {
+  const i = argv.indexOf('--' + name);
+  if (i < 0) return dflt;
+  const v = argv[i + 1];
+  return (v && !v.startsWith('--')) ? v : true;
+}
+const has = (name) => argv.includes('--' + name);
+const positional = argv.slice(1).filter(a => !a.startsWith('--') && argv[argv.indexOf(a) - 1] !== '--chat' && argv[argv.indexOf(a) - 1] !== '--limit' && argv[argv.indexOf(a) - 1] !== '--tag' && argv[argv.indexOf(a) - 1] !== '--type' && argv[argv.indexOf(a) - 1] !== '--relation' && argv[argv.indexOf(a) - 1] !== '--q' && argv[argv.indexOf(a) - 1] !== '--text' && argv[argv.indexOf(a) - 1] !== '--tags' && argv[argv.indexOf(a) - 1] !== '--category' && argv[argv.indexOf(a) - 1] !== '--note' && argv[argv.indexOf(a) - 1] !== '--out' && argv[argv.indexOf(a) - 1] !== '--name' && argv[argv.indexOf(a) - 1] !== '--id' && argv[argv.indexOf(a) - 1] !== '--token' && argv[argv.indexOf(a) - 1] !== '--url');
+
+function conf() {
+  try { return JSON.parse(fs.readFileSync(CONF, 'utf8')); } catch (e) { return {}; }
+}
+function saveConf(c) {
+  fs.mkdirSync(path.dirname(CONF), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(CONF, JSON.stringify(c, null, 2), { mode: 0o600 });
+}
+const base = () => (flag('url') || conf().url || 'http://127.0.0.1:8788').replace(/\/$/, '');
+
+async function call(p, opts) {
+  const c = conf();
+  const headers = Object.assign({ 'Content-Type': 'application/json' }, (opts && opts.headers) || {});
+  if (c.token) headers.Authorization = 'Bearer ' + c.token;
+  const r = await fetch(base() + p, Object.assign({}, opts, { headers }));
+  const text = await r.text();
+  let data;
+  try { data = JSON.parse(text); } catch (e) { data = { raw: text }; }
+  if (r.status === 401) die('未授权：先跑 wx login --token <令牌>（令牌在页面「设置 → 鉴权与令牌」生成）');
+  if (!r.ok) die(data.error || (p + ' ' + r.status));
+  return data;
+}
+function die(msg) { console.error('错误：' + msg); process.exit(1); }
+function out(obj) { console.log(JSON.stringify(obj, null, 2)); }
+function table(rows, cols) {
+  if (!rows.length) { console.log('（空）'); return; }
+  const keys = cols || Object.keys(rows[0]);
+  const w = keys.map(k => Math.max(k.length, ...rows.map(r => String(r[k] == null ? '' : r[k]).length)));
+  const line = (vals) => vals.map((v, i) => String(v == null ? '' : v).padEnd(w[i])).join('  ');
+  console.log(line(keys));
+  console.log(line(w.map(n => '-'.repeat(n))));
+  for (const r of rows) console.log(line(keys.map(k => r[k])));
+}
+const ts = (n) => n ? new Date(n * 1000).toISOString().slice(0, 16).replace('T', ' ') : '';
+
+async function main() {
+  if (!cmd || cmd === 'help' || cmd === '--help') {
+    console.log(fs.readFileSync(__filename, 'utf8').split('*/')[0].split('/*')[1].replace(/^\s*\* ?/gm, ''));
+    return;
+  }
+  if (cmd === 'login') {
+    const token = flag('token');
+    if (!token || token === true) die('用法：wx login --token <令牌>');
+    const c = conf();
+    c.token = token; c.url = base();
+    saveConf(c);
+    const st = await call('/api/status');
+    console.log('已登录 ' + c.url + ' · 数据 ' + (st.decrypted ? st.decrypted.files : 0) + ' 个库');
+    return;
+  }
+  if (cmd === 'status') {
+    const st = await call('/api/status');
+    if (has('json')) return out(st);
+    console.log('阶段      ' + st.phase);
+    console.log('密钥      ' + (st.keys ? st.keys.dbs + ' 个库' : '未取得'));
+    console.log('解密产物  ' + st.decrypted.files + ' 文件 / ' + (st.decrypted.bytes / 1048576).toFixed(1) + ' MB');
+    console.log('实时轮次  ' + ((st.live && st.live.seq) || 0) + ' · 上轮 ' + ((st.live && st.live.lastMs) || '—') + ' ms');
+    console.log('微信进程  ' + (st.wechatRunning ? '运行中' : '未运行'));
+    return;
+  }
+  if (cmd === 'search') {
+    const q = positional[0];
+    if (!q) die('用法：wx search <关键词>');
+    const d = await call('/api/search/all?q=' + encodeURIComponent(q));
+    if (has('json')) return out(d);
+    table(d.messages.slice(0, Number(flag('limit', 20))).map(m => ({ 时间: ts(m.ts), 会话: m.chatName, 正文: (m.text || '').slice(0, 60) })));
+    return;
+  }
+  if (cmd === 'chats') {
+    const qs = new URLSearchParams({ tag: flag('tag', '') || '', type: flag('type', '') || '', q: flag('q', '') || '' });
+    const d = await call('/api/chats?' + qs);
+    const rows = d.chats.slice(0, Number(flag('limit', 30)));
+    if (has('json')) return out(rows);
+    table(rows.map(c => ({ 会话: c.name, 类型: c.isGroup ? '群' : '单聊', 分类: c.category, 消息: c.msgs, 未读: c.unread, 标签: (c.tags || []).join('|'), id: c.username })));
+    return;
+  }
+  if (cmd === 'contacts') {
+    const qs = new URLSearchParams({ q: flag('q', '') || '', relation: flag('relation', '') || '', tag: flag('tag', '') || '', limit: String(flag('limit', 30)) });
+    const d = await call('/api/contacts?' + qs);
+    if (has('json')) return out(d);
+    table(d.contacts.map(c => ({ 姓名: c.name, 关系: c.relation, 机构: c.org, 消息: c.msgs, 标签: (c.tags || []).join('|'), id: c.username })));
+    return;
+  }
+  if (cmd === 'thread') {
+    const chat = flag('chat');
+    if (!chat) die('用法：wx thread --chat <会话id>');
+    const d = await call('/api/chat?username=' + encodeURIComponent(chat) + '&limit=' + flag('limit', 50));
+    if (has('json')) return out(d);
+    console.log('== ' + (d.chat ? d.chat.name : chat) + ' · 共 ' + d.total + ' 条 ==');
+    for (const m of d.msgs) console.log(ts(m.ts) + '  ' + (m.senderName || m.sender || '').padEnd(12) + '  ' + (m.text || '').replace(/\n/g, ' '));
+    return;
+  }
+  if (cmd === 'mentions') {
+    const d = await call('/api/mentions');
+    const rows = d.mentions.slice(0, Number(flag('limit', 20)));
+    if (has('json')) return out(rows);
+    table(rows.map(m => ({ 时间: ts(m.ts), 会话: m.chatName, 发起人: m.fromLabel, 内容: (m.text || '').slice(0, 50) })));
+    return;
+  }
+  if (cmd === 'suggest') {
+    const chat = flag('chat');
+    if (!chat) die('用法：wx suggest --chat <会话id> [--text "..."]');
+    const d = await call('/api/suggest', { method: 'POST', body: JSON.stringify({ chat, text: flag('text', '') || '' }) });
+    if (has('json')) return out(d);
+    console.log('证据强度：' + d.confidence);
+    console.log(d.draft || d.note || '（没有命中可用证据，未生成草稿）');
+    if (d.evidence && d.evidence.length) {
+      console.log('\n命中原文：');
+      for (const e of d.evidence) console.log('  · ' + e.text);
+    }
+    return;
+  }
+  if (cmd === 'tag') {
+    const chat = flag('chat');
+    if (!chat) die('用法：wx tag --chat <会话id> --tags a,b');
+    const patch = {};
+    const tags = flag('tags');
+    if (tags && tags !== true) patch.tags = String(tags).split(',').map(s => s.trim()).filter(Boolean);
+    if (flag('category')) patch.category = flag('category');
+    if (flag('note')) patch.note = flag('note');
+    const d = await call('/api/manage/chat', { method: 'POST', body: JSON.stringify({ username: chat, patch }) });
+    out(d.saved);
+    return;
+  }
+  if (cmd === 'export') {
+    const type = flag('type', 'chats');
+    const outFile = flag('out');
+    if (!outFile || outFile === true) die('用法：wx export --type messages|chats|contacts --out file.csv');
+    const qs = new URLSearchParams({ type });
+    if (flag('chat')) qs.set('chat', flag('chat'));
+    const d = await call('/api/export?' + qs);
+    fs.writeFileSync(outFile, d.csv || '');
+    console.log('已写出 ' + outFile + '（' + (d.csv || '').split('\n').length + ' 行）');
+    return;
+  }
+  if (cmd === 'insights') {
+    const d = await call('/api/insights');
+    if (has('json')) return out(d);
+    console.log('今天：需要我 ' + d.today.needMe + ' · 未读 ' + d.today.unread + ' · 近7天我发了 ' + d.today.myMsgs7 + ' 条');
+    console.log('最佳回复时段：' + d.rhythm.bestHour + ':00');
+    console.log('\n谁在等我：');
+    for (const w of d.waiting) console.log('  ' + Math.round(w.waited / 3600) + 'h  ' + w.chatName + ' · ' + w.kind + '  ' + (w.quote || '').slice(0, 40));
+    console.log('\n我的注意力（近7天）：');
+    for (const a of d.attention) console.log('  ' + a.share + '%  ' + a.name + '（' + a.n + ' 条）');
+    return;
+  }
+  if (cmd === 'needme') {
+    const d = await call('/api/needme?status=' + (flag('status', 'pending')));
+    if (has('json')) return out(d);
+    table(d.items.map(i => ({ 紧急: i.urgency, 类型: i.category, 等待h: Math.round(i.waited / 3600), 会话: i.chatName, 内容: (i.quote || '').slice(0, 40), 证据: i.confidence, id: i.chat })));
+    return;
+  }
+  if (cmd === 'fill') {
+    const chat = flag('chat'), text = flag('text');
+    if (!chat || !text) die('用法：wx fill --chat <会话id> --text "草稿"（只填充不发送）');
+    out(await call('/api/assist/fill', { method: 'POST', body: JSON.stringify({ chat, text }) }));
+    return;
+  }
+  if (cmd === 'persona') {
+    const d = await call('/api/persona');
+    if (has('json')) return out(d);
+    console.log('版本 v' + d.version + ' · 样本 ' + d.profile.msgs + ' 条');
+    console.log('风格：' + (d.styleManual || d.styleAuto));
+    console.log('口头禅：' + d.phrases.map(x => x.text).join(' / '));
+    console.log('常用表情：' + (d.profile.topEmoji || []).map(x => x.text).join(' / '));
+    console.log('已确认事实：');
+    for (const f of d.facts.filter(x => x.pinned || x.confirmed)) console.log('  · ' + f.text);
+    return;
+  }
+  if (cmd === 'persona-export') {
+    const outDir = flag('out');
+    if (!outDir || outDir === true) die('用法：wx persona-export --out <目录>');
+    out(await call('/api/persona/export', { method: 'POST', body: JSON.stringify({ out: outDir }) }));
+    return;
+  }
+  if (cmd === 'persona-fact') {
+    const text = flag('text');
+    if (!text) die('用法：wx persona-fact --text "事实" [--pin]');
+    await call('/api/persona/fact', { method: 'POST', body: JSON.stringify({ text, pinned: has('pin') }) });
+    console.log('已写入人设记忆');
+    return;
+  }
+  if (cmd === 'relations') {
+    const kind = flag('kind', 'group');
+    const d = await call('/api/relations?kind=' + kind + '&limit=' + flag('limit', 20));
+    if (has('json')) return out(d);
+    table(d.items.map(x => ({
+      对象: x.name, 强度: x.score, 判定: x.band,
+      [kind === 'group' ? '我占比%' : '双向%']: kind === 'group' ? x.share : x.balance,
+      我的标签: x.manual.relation || '', 重要度: x.manual.importance, id: x.key,
+    })));
+    return;
+  }
+  if (cmd === 'relation-set') {
+    const kind = flag('kind', 'group'), key = flag('key');
+    if (!key) die('用法：wx relation-set --kind group|person --key <id> [--relation 标签] [--importance 0-3] [--note "..."]');
+    const d = await call('/api/relation', { method: 'POST', body: JSON.stringify({
+      kind, key, relation: flag('relation', '') || '', importance: Number(flag('importance', 0)) || 0, note: flag('note', '') || '',
+    }) });
+    out(d.relation && d.relation.manual);
+    return;
+  }
+  if (cmd === 'tokens') {
+    const d = await call('/api/auth/tokens');
+    if (has('json')) return out(d);
+    table(d.tokens.map(t => ({ 名称: t.name, 作用域: t.scopes.join(','), 令牌: t.prefix, 最近使用: t.lastUsed || '未使用', id: t.id })));
+    return;
+  }
+  if (cmd === 'token-create') {
+    const d = await call('/api/auth/tokens', { method: 'POST', body: JSON.stringify({ name: flag('name', 'cli'), scopes: has('write') ? ['read', 'write'] : ['read'] }) });
+    console.log('令牌（只显示这一次）：' + d.token);
+    return;
+  }
+  if (cmd === 'token-revoke') {
+    const id = flag('id');
+    if (!id) die('用法：wx token-revoke --id <id>');
+    out(await call('/api/auth/tokens/revoke', { method: 'POST', body: JSON.stringify({ id }) }));
+    return;
+  }
+  if (cmd === 'update') {
+    const sub = argv[1] || 'check';
+    if (sub === 'config') {
+      const body = {};
+      for (const k of ['mode', 'repo', 'branch', 'publicKey']) if (flag(k)) body[k] = flag(k);
+      if (has('auto-download')) body.autoDownload = true;
+      out(await call('/api/update/config', { method: 'POST', body: JSON.stringify(body) }));
+      return;
+    }
+    if (sub === 'download') {
+      const r = await call('/api/update/check', { method: 'POST' });
+      if (!r.available) { console.log('已是最新'); return; }
+      out(await call('/api/update/download', { method: 'POST', body: JSON.stringify({ result: r }) }));
+      return;
+    }
+    if (sub === 'apply-source') { out(await call('/api/update/apply-source', { method: 'POST' })); return; }
+    const d = await call('/api/update/check', { method: 'POST' });
+    if (has('json')) return out(d);
+    console.log(d.skipped ? d.skipped : (d.available ? '有新版：' + (d.latest || '') : '已是最新'));
+    if (d.verified) console.log('签名：' + (d.verified.ok ? '通过' : (d.verified.reason || '失败')));
+    if (d.error) console.log('错误：' + d.error);
+    if (d.notes) console.log(d.notes);
+    return;
+  }
+  die('未知命令：' + cmd + '（wx help 看用法）');
+}
+
+main().catch(e => die(e.message));

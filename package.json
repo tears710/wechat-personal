@@ -1,0 +1,28 @@
+{
+  "name": "wechat-personal",
+  "version": "0.1.0",
+  "private": true,
+  "description": "本地微信数据资产化：取密钥 → 解密 → 本体建模 → 实时感知 → 回复建议（全程本地，零外传）",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "doctor": "node wxkey/wxmac.js doctor",
+    "status": "node wxkey/wxmac.js status",
+    "prepare": "node wxkey/wxmac.js prepare",
+    "capture": "node wxkey/wxmac.js capture",
+    "verify": "node wxkey/wxmac.js verify",
+    "decrypt": "node wxkey/wxmac.js decrypt",
+    "restore": "node wxkey/wxmac.js restore",
+    "build": "node core/build.js",
+    "sync": "node live/sync.js",
+    "serve": "node live/server.js",
+    "selftest": "node wxkey/sqlcipher4.js selftest",
+    "tools": "swiftc -O -o tools/ocr tools/ocr.swift && swiftc -O -o tools/click tools/click.swift",
+    "desktop:dev": "cd desktop && WX_PROJECT=$(cd .. && pwd) cargo run",
+    "desktop:build": "cd desktop && cargo build --release",
+    "cli": "node bin/wx",
+    "desktop:pack": "bash desktop/pack.sh"
+  }
+}

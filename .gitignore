@@ -1,0 +1,32 @@
+# 忽略：密钥、解密库、派生数据、个人配置（全部高敏）
+data/
+!data/.gitkeep
+private/
+*.key
+keys.json
+candidates.jsonl
+decrypted/
+.state*.json
+state.json
+*.entitlements
+*.log
+
+# 系统
+.DS_Store
+node_modules/
+
+# Rust / Tauri
+desktop/target/
+desktop/gen/
+
+# 打包产物
+dist/
+desktop/icons/icon.iconset/
+
+# 个人内部笔记（含本机账号与真实数据，不公开）
+docs/internal-notes.md
+
+# 本机编译的小工具（源码在仓库，二进制按需 swiftc 生成）
+tools/ocr
+tools/click
+tools/appicon
