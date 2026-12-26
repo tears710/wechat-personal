@@ -32,7 +32,7 @@ Decrypt → model → sense in real time → draft replies. No telemetry, no upl
 
 ## Demo video, screenshots & usage
 
-**[63-second feature demo](docs/demo.mp4)** — every frame uses a **synthetic demo dataset** (`npm run demo`), so no real accounts or conversations appear. No background music, sound effects only; the source Remotion project is in [`video/`](video/README.md).
+**[67-second feature demo](docs/demo.mp4)** — every frame uses a **synthetic demo dataset** (`npm run demo`), so no real accounts or conversations appear. No background music, sound effects only; the source Remotion project is in [`video/`](video/README.md).
 
 | | |
 | --- | --- |

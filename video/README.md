@@ -1,6 +1,6 @@
 # 功能演示片工程
 
-成片：[`docs/demo.mp4`](../docs/demo.mp4) · 63s · 1920×1080 · 30fps · 无 BGM，只有音效。
+成片：[`docs/demo.mp4`](../docs/demo.mp4) · 67s · 1920×1080 · 30fps · 无 BGM，只有音效。
 
 画面里的数据**全部虚构**，由 `tools/demo-fixture.js` 生成，不含任何真实微信账号或对话。
 设计与分镜判断记录在 [DESIGN.md](DESIGN.md)。
@@ -32,8 +32,8 @@ npx remotion render src/index.ts Demo out/demo.mp4
 | `src/lib/PageCam.tsx` | 2.5D 页面相机（来自 video-shotcraft，画布色已换成本产品的） |
 | `src/lib/BigCaption.tsx` | 60px 主字幕 + 36px 副标题 |
 | `src/workbench.ts` | 动效工作台清单：镜头 / 音效拆成多轨，字卡文案可视化改 |
-| `public/textures/live/` | 8 张真实页面纹理（3840×2160） |
-| `public/audio/sfx/` | 7 个 Freesound CC0 音效 + 来源清单 + 实测分析 |
+| `public/textures/live/` | 9 张真实页面纹理（3840×2160） |
+| `public/audio/sfx/` | 5 个 Freesound CC0 音效 + 来源清单 + 实测分析 |
 
 ## 音效来源
 

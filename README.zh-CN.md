@@ -32,7 +32,7 @@
 
 ## 演示视频、截图与使用说明
 
-**[63 秒功能演示](docs/demo.mp4)** —— 画面数据全部来自**虚构演示数据**（`npm run demo`），不含任何真实账号或对话。无背景音乐，只有音效；Remotion 工程在 [`video/`](video/README.md)。
+**[67 秒功能演示](docs/demo.mp4)** —— 画面数据全部来自**虚构演示数据**（`npm run demo`），不含任何真实账号或对话。无背景音乐，只有音效；Remotion 工程在 [`video/`](video/README.md)。
 
 | | |
 | --- | --- |

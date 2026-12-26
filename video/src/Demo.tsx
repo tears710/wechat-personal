@@ -171,9 +171,9 @@ export const at = (peakFrame: number, srcLagSec: number) => Math.max(0, Math.rou
 
 type Cue = { peak: number; src: string; lagSec: number; vol: number; dur?: number; note: string };
 export const CUES: Cue[] = [
-  { peak: 20, src: 'fs-503815.mp3', lagSec: 1.495, vol: 2.2, dur: 100, note: '开场字距收拢的铺垫（素材峰值 -11.9dB，需增益）' },
+  { peak: 20, src: 'fs-503815.mp3', lagSec: 1.495, vol: 1.2, dur: 100, note: '开场铺垫（素材峰值 -11.9dB 需增益，但压到落地音之下）' },
   // 字标在 f34 落定（实测帧差），不是 f54
-  { peak: 34, src: 'fs-879272.mp3', lagSec: 0.015, vol: 0.55, note: '字标落定' },
+  { peak: 34, src: 'fs-879272.mp3', lagSec: 0.015, vol: 1.0, note: '字标落定（要压过铺垫）' },
   { peak: 174, src: 'fs-475896.mp3', lagSec: 0.145, vol: 0.42, note: '概览推近起步' },
   { peak: 270, src: 'fs-879272.mp3', lagSec: 0.015, vol: 0.28, note: 'KPI 带落定' },
   { peak: 420, src: 'fs-802119.mp3', lagSec: 0.505, vol: 0.34, note: '切到渠道页' },
