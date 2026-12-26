@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   macos:
-    runs-on: macos-14
+    runs-on: macos-13
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -29,7 +29,8 @@ jobs:
       - name: Package assets
         run: |
           mkdir -p out
-          ditto -c -k --sequesterRsrc --keepParent "dist/个人数据台.app" out/wechat-personal-macos-arm64.zip
+          ARCH=$(uname -m)
+          ditto -c -k --sequesterRsrc --keepParent "dist/个人数据台.app" "out/wechat-personal-macos-${ARCH}.zip"
           git archive --format=zip --prefix=wechat-personal/ HEAD -o out/wechat-personal-source.zip
       - name: Sign manifest
         env:
@@ -44,7 +45,7 @@ jobs:
           node tools/sign-release.js sign \
             --version "${GITHUB_REF_NAME#v}" \
             --key /tmp/release-key.json \
-            --assets out/wechat-personal-macos-arm64.zip out/wechat-personal-source.zip \
+            --assets out/wechat-personal-macos-*.zip out/wechat-personal-source.zip \
             --notes "$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME")" \
             --out out/release-manifest.json
           rm -f /tmp/release-key.json
