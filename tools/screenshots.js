@@ -15,7 +15,9 @@ const path = require('path');
 
 const BASE = process.env.SHOT_BASE || 'http://127.0.0.1:8790';
 const PASSWORD = process.env.SHOT_PASSWORD || 'demo-pass-2026';
-const OUT = path.join(__dirname, '..', 'docs', 'screenshots');
+const OUT = process.env.SHOT_OUT ? path.resolve(process.env.SHOT_OUT) : path.join(__dirname, '..', 'docs', 'screenshots');
+const W = Number(process.env.SHOT_W || 1440);
+const H = Number(process.env.SHOT_H || 900);
 const PORT = 9351;
 const CHROME = process.env.CHROME_BIN ||
   (process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
@@ -31,7 +33,7 @@ fs.mkdirSync(OUT, { recursive: true });
 
 const chrome = spawn(CHROME, [
   '--headless=new', `--remote-debugging-port=${PORT}`, `--user-data-dir=${path.join(require('os').tmpdir(), 'wx-shots')}`,
-  '--window-size=1440,900', '--no-first-run', '--no-default-browser-check', '--hide-scrollbars',
+  `--window-size=${W},${H}`, '--no-first-run', '--no-default-browser-check', '--hide-scrollbars',
   '--force-device-scale-factor=2', 'about:blank',
 ], { stdio: 'ignore' });
 
@@ -85,7 +87,7 @@ class CDP {
   const page = await findPage();
   const c = await CDP.connect(page.webSocketDebuggerUrl);
   await c.send('Page.enable'); await c.send('Runtime.enable');
-  await c.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false });
+  await c.send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 2, mobile: false });
   await c.send('Page.navigate', { url: BASE + '/' });
   await sleep(2500);
 

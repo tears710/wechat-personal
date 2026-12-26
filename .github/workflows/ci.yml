@@ -20,6 +20,11 @@ jobs:
           for f in $(git ls-files '*.js' ':!:web/vendor/*'); do node --check "$f"; done
       - name: SQLCipher page round trip
         run: node wxkey/sqlcipher4.js selftest
+      - name: Demo fixture builds through the real pipeline
+        run: |
+          WX_DEMO_DATA="$RUNNER_TEMP/wx-demo" node tools/demo-fixture.js
+          test -s "$RUNNER_TEMP/wx-demo/wechat.sqlite"
+          test -s "$RUNNER_TEMP/wx-demo/wechat.json"
 
   # lldb 捕获链和 Tauri 只能在 macOS 上验。该账号的 macOS runner 排队常常几十分钟不落地，
   # 所以只在手动触发时跑，push/PR 只跑上面那份可移植检查，避免整条流水线一直挂着。

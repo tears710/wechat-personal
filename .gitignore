@@ -33,3 +33,12 @@ tools/appicon
 
 # 演示数据（虚构，按需生成，不入库）
 data-demo/
+
+# 视频工程：依赖与渲染产物不入库（成片放 docs/demo.mp4）
+video/node_modules/
+video/out/
+video/.remotion/
+
+# 图表构建回执：含本机绝对路径，只是过程证据，不入库
+docs/architecture/*.json
+.archify/
