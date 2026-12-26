@@ -437,6 +437,8 @@ async function pollJob() {
 }
 
 /* -------------------------------- 工作台 -------------------------------- */
+const SETTING_SECTIONS = [['service', '对外服务 MCP / CLI', 'Plug'], ['auth', '鉴权与令牌', 'Lock'], ['models', '模型与 AI 后端', 'Sparkles'], ['audit', '日志审计', 'BookOpen'], ['update', '软件更新', 'Download'], ['auto', '自动回复', 'Send'], ['data', '数据与同步', 'Database'], ['look', '外观', 'Sun']];
+
 const TABS = [
   { id: 'overview', name: '概览', icon: 'LayoutDashboard' },
   { id: 'need', name: '需要我', icon: 'Inbox' },
@@ -491,7 +493,12 @@ async function renderTab() {
   if (!body) return;
   const t = TABS.find(x => x.id === S.tab) || TABS[0];
   const crumb = document.querySelector('.page-head .crumb');
-  if (crumb) crumb.innerHTML = `${icon(t.icon, 15)} <span style="color:var(--foreground);font-weight:550">${t.name}</span>`;
+  if (crumb) {
+    const sub = S.tab === 'settings' ? (SETTING_SECTIONS.find(x => x[0] === S.settingsSection) || [])[1]
+      : S.tab === 'graph' ? ({ graph: '图谱', relations: '关系', persona: '人设' })[S.graphView] : '';
+    crumb.innerHTML = `${icon(t.icon, 15)} <span style="color:var(--foreground);font-weight:550">${t.name}</span>`
+      + (sub ? ` <span class="caption muted">· ${sub}</span>` : '');
+  }
   if (S.gctl && !(S.tab === 'graph' && S.graphView === 'graph')) {
     const full = $('#gw');
     if (full && full.classList.contains('gfull')) { full.classList.remove('gfull'); document.body.classList.remove('gfull-on'); S.gFullHome = null; }
@@ -1960,7 +1967,7 @@ async function tabSettings(panel, body) {
   for (const u of Object.keys(S.rc.chats || {})) {
     S.rcEff[u] = await api('/api/replyconfig/effective?chat=' + encodeURIComponent(u));
   }
-  const secs = [['service', '对外服务 MCP / CLI', 'Plug'], ['auth', '鉴权与令牌', 'Lock'], ['models', '模型与 AI 后端', 'Sparkles'], ['audit', '日志审计', 'BookOpen'], ['update', '软件更新', 'Download'], ['auto', '自动回复', 'Send'], ['data', '数据与同步', 'Database'], ['look', '外观', 'Sun']];
+  const secs = SETTING_SECTIONS;
   panel.innerHTML = `<div class="panel-head"><div class="panel-title"><span class="title-sm">设置</span></div></div>
     <div class="panel-body">${secs.map(([id, l, ic]) => `<button class="navitem ${S.settingsSection === id ? 'on' : ''}" data-sec="${id}">${icon(ic, 15)} ${l}</button>`).join('')}</div>`;
   $$('[data-sec]', panel).forEach(b => b.onclick = () => { S.settingsSection = b.dataset.sec; renderTab(); });

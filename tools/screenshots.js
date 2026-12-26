@@ -134,7 +134,7 @@ class CDP {
   await sleep(2200); await settle(); await take('05-thread');
   await c.eval(`(async () => { S.msgQuery = ''; await renderTab(); })()`); await sleep(1200);
   await go('contacts'); await take('06-contacts');
-  await go('need', "S.needStatus='pending'; S.needCat='请求';"); await take('07-needme');
+  await go('need', "S.needStatus='pending'; S.needCat='';"); await take('07-needme');
   await go('replies'); await take('08-replies');
   await go('graph', "S.graphView='graph'; S.g=null; S.onto=null;"); await sleep(3500); await take('09-graph');
   await c.eval(`(async () => {
