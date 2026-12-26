@@ -19,7 +19,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Syntax check
         run: |
-          for f in $(git ls-files '*.js'); do node --check "$f"; done
+          for f in $(git ls-files '*.js' ':!:web/vendor/*'); do node --check "$f"; done
       - name: Self-tests
         run: |
           node wxkey/sqlcipher4.js selftest

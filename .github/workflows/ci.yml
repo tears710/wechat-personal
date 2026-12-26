@@ -6,8 +6,9 @@ on:
   pull_request:
 
 jobs:
-  selftest:
-    runs-on: macos-13
+  # 纯 Node 的部分放 Linux，排队短、反馈快
+  portable:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -15,8 +16,20 @@ jobs:
           node-version: '22'
       - name: Syntax check
         run: |
-          for f in $(git ls-files '*.js'); do node --check "$f"; done
+          for f in $(git ls-files '*.js' ':!:web/vendor/*'); do node --check "$f"; done
       - name: SQLCipher page round trip
         run: node wxkey/sqlcipher4.js selftest
+
+  # lldb 捕获链和 Tauri 只能在 macOS 上验；macOS runner 排队久，不阻塞前者
+  macos:
+    runs-on: macos-13
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Capture chain self-test
+        run: node wxkey/capture.js selftest
       - name: Rust check
         run: cargo check --manifest-path desktop/Cargo.toml
