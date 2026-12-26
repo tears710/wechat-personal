@@ -33,11 +33,13 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent "dist/个人数据台.app" "out/wechat-personal-macos-${ARCH}.zip"
           git archive --format=zip --prefix=wechat-personal/ HEAD -o out/wechat-personal-source.zip
       - name: Sign manifest
+        id: sign
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: |
           if [ -z "$RELEASE_SIGNING_KEY" ]; then
-            echo "no signing key configured — publishing unsigned assets (updater will refuse to install)"
+            echo "no RELEASE_SIGNING_KEY secret — skipping upload; sign locally with tools/sign-release.js and upload manually"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           printf '%s' "$RELEASE_SIGNING_KEY" > /tmp/release-key.json
@@ -49,7 +51,9 @@ jobs:
             --notes "$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME")" \
             --out out/release-manifest.json
           rm -f /tmp/release-key.json
+          echo "signed=true" >> "$GITHUB_OUTPUT"
       - uses: softprops/action-gh-release@v2
+        if: steps.sign.outputs.signed == 'true'
         with:
           files: out/*
           generate_release_notes: true
