@@ -39,7 +39,7 @@ All screenshots come from a **synthetic demo dataset** (`npm run demo`) — no r
 | ![Overview](docs/screenshots/01-overview.png) | ![Graph](docs/screenshots/09-graph.png) |
 | ![Channels](docs/screenshots/03-chats-official.png) | ![Models](docs/screenshots/12-models.png) |
 
-Full walkthrough: [docs/USAGE.md](docs/USAGE.md) (Chinese). Architecture diagrams: [docs/architecture](docs/architecture).
+Full walkthrough: [docs/USAGE.md](docs/USAGE.md) (Chinese). Architecture diagrams (interactive HTML, every node cites repository source lines): [system architecture](docs/architecture/system-architecture.html) · [feature architecture](docs/architecture/feature-architecture.html).
 
 ## Quick start
 

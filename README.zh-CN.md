@@ -39,7 +39,7 @@
 | ![概览](docs/screenshots/01-overview.png) | ![图谱](docs/screenshots/09-graph.png) |
 | ![渠道](docs/screenshots/03-chats-official.png) | ![模型](docs/screenshots/12-models.png) |
 
-完整说明：[docs/USAGE.md](docs/USAGE.md)。架构图：[docs/architecture](docs/architecture)。
+完整说明：[docs/USAGE.md](docs/USAGE.md)。架构图（可交互 HTML，每个节点带源码行号证据）：[系统架构](docs/architecture/system-architecture.html) · [功能架构](docs/architecture/feature-architecture.html)。
 
 ## 快速开始
 

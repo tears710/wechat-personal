@@ -56,11 +56,18 @@ npm run desktop:dev     # 开发运行
 npm run desktop:pack    # macOS：dist/个人数据台.app
 ```
 
-Windows 见第 6 节。桌面壳只做三件事：起本地服务、开窗口指向回环地址、退出时收掉子进程。服务代码随包携带，换台机器也能开。
+Windows 见第 7 节。桌面壳只做三件事：起本地服务、开窗口指向回环地址、退出时收掉子进程。服务代码随包携带，换台机器也能开。
 
 ---
 
-## 3. 页面能干什么
+## 3. 架构
+
+- [系统架构](architecture/system-architecture.html)：采集 → 解密 → 构建 → 索引 → 服务 → 三入口，含人工层、鉴权、审计、AI 两级供给与「只填不发」回路。每个节点带仓库源码行号证据。
+- [功能架构](architecture/feature-architecture.html)：七大能力分支、33 项功能的归属分解。
+
+两张图都是可交互的独立 HTML（可缩放、搜索、看路径），直接双击打开。
+
+## 4. 页面能干什么
 
 ### 概览
 
@@ -155,7 +162,7 @@ AI 先判群分类，你可以：新增/改名/删除自定义分类；给分类
 
 ---
 
-## 4. 命令行
+## 5. 命令行
 
 ```bash
 node bin/wx login --token <令牌>
@@ -189,7 +196,7 @@ node bin/wx update config --repo owner/name
 
 ---
 
-## 5. MCP
+## 6. MCP
 
 ```json
 { "mcpServers": { "wechat": {
@@ -201,7 +208,7 @@ node bin/wx update config --repo owner/name
 
 ---
 
-## 6. Windows 桌面版
+## 7. Windows 桌面版
 
 ```powershell
 # 需要 Node >= 22、Rust stable、WebView2 Runtime
@@ -233,7 +240,7 @@ Windows 上要用自己的数据：把 macOS 上产出的 `~/.wechat-personal/pr
 
 ---
 
-## 7. 数据落在哪
+## 8. 数据落在哪
 
 ```
 data/                          派生快照、索引、配置、审计（0600，git 忽略）
@@ -247,7 +254,7 @@ data-demo/                     虚构演示数据（按需生成，git 忽略）
 
 ---
 
-## 8. 出问题怎么查
+## 9. 出问题怎么查
 
 | 现象 | 先看 |
 | --- | --- |
