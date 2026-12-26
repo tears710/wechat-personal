@@ -1,4 +1,4 @@
-# 打 Windows 便携包：release exe + 随包服务代码 + 图标，产出可直接双击的目录与 zip。
+﻿# 打 Windows 便携包：release exe + 随包服务代码 + 图标，产出可直接双击的目录与 zip。
 # 不需要 tauri CLI。要 NSIS 安装包见 README（cargo tauri build）。
 #
 #   powershell -ExecutionPolicy Bypass -File desktop\pack.ps1

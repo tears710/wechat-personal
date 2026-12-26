@@ -24,10 +24,10 @@ jobs:
         working-directory: desktop
         run: cargo build --release
       - name: Pack portable
-        shell: powershell
+        shell: pwsh
         run: ./desktop/pack.ps1
       - name: Smoke — shell reports platform and bundled payload
-        shell: powershell
+        shell: pwsh
         run: |
           $exe = Get-ChildItem -Path dist -Recurse -Filter 'wechat-personal-desktop.exe' | Select-Object -First 1
           if (-not $exe) { throw '找不到 exe' }
