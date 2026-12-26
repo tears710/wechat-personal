@@ -22,30 +22,39 @@ type Shot = {
 export const SHOTS: Shot[] = [
   { id: 'open', from: 0, dur: 150 },
   { id: 'overview', from: 150, dur: 240, tex: 'textures/live/01-overview.png',
-    keys: [K(0, 960, 540, 1.00), K(24, 960, 540, 1.00), K(120, 900, 400, 1.35), K(240, 900, 400, 1.35)],
+    // 推近：cx 让左边界正好落在内容区起点，不切出侧栏残字
+    keys: [K(0, 960, 540, 1.00), K(24, 960, 540, 1.00), K(120, 1040, 400, 1.35), K(240, 1040, 400, 1.35)],
     caption: '需要我处理的，先摆在最前面', sub: '未读 · 近 7 天我发出 · 最佳回复时段' },
   { id: 'channel', from: 390, dur: 240, tex: 'textures/live/03-chats-official.png',
-    keys: [K(0, 662, 400, 1.45), K(30, 662, 400, 1.45), K(140, 1020, 480, 1.15), K(240, 1020, 480, 1.15)],
+    // 横移：左栏筛选 → 右侧文章列表
+    keys: [K(0, 662, 400, 1.45), K(30, 662, 400, 1.45), K(140, 1094, 500, 1.25), K(240, 1094, 500, 1.25)],
     caption: '公众号、小程序通知，单独成一类', sub: '判定规则显式：gh_ 前缀 · 服务通知号 · appmsg 类型' },
   { id: 'thread', from: 630, dur: 180, tex: 'textures/live/05-thread.png',
-    keys: [K(0, 1000, 520, 1.05), K(150, 1000, 520, 1.12), K(180, 1000, 520, 1.12)],
-    caption: '会话内搜索，图片视频文件都能看', sub: '图片是微信 V2 加密容器，破了不了就如实标注' },
+    // 纵向下移：跟着搜索结果往下读，和推近区分开
+    keys: [K(0, 1094, 450, 1.25), K(24, 1094, 450, 1.25), K(150, 1094, 630, 1.25), K(180, 1094, 630, 1.25)],
+    caption: '会话内搜索，定位到具体那一句', sub: '命中数实时显示，关键词在原文里高亮' },
   { id: 'graph', from: 810, dur: 300, tex: 'textures/live/09-graph.png',
     keys: [K(0, 960, 540, 1.00), K(30, 960, 540, 1.00), K(150, 1080, 560, 1.30), K(300, 1080, 560, 1.30)],
     caption: '关系与动作，长成一张可查的图', sub: '五种视图 · 邻居聚焦 · 双击展开群成员' },
   { id: 'needme', from: 1110, dur: 180, tex: 'textures/live/07-needme.png',
-    keys: [K(0, 1000, 470, 1.30), K(120, 960, 540, 1.02), K(180, 960, 540, 1.02)],
+    // 拉远：从一条请求退回整个队列
+    keys: [K(0, 794, 470, 2.05), K(120, 960, 540, 1.05), K(180, 960, 540, 1.05)],
     caption: '谁在等我，按等待时长排', sub: '五类意图 + 紧急度；一键填草稿，不发送' },
-  { id: 'models', from: 1290, dur: 240, tex: 'textures/live/12-models.png',
-    keys: [K(0, 900, 470, 1.15), K(36, 900, 470, 1.15), K(150, 900, 610, 1.15), K(240, 900, 610, 1.15)],
+  { id: 'models', from: 1290, dur: 210, tex: 'textures/live/12-models.png',
+    // 纵向下移：预置 → 路由表；cx 对准内容列，右侧留白不进画
+    keys: [K(0, 794, 380, 2.05), K(30, 794, 380, 2.05), K(140, 794, 700, 2.05), K(210, 794, 700, 2.05)],
     caption: '51 个渠道预置，选中就填好', sub: '协议 · Base URL · 环境变量名，密钥仍你自己填' },
-  { id: 'auth', from: 1530, dur: 180, tex: 'textures/live/14-auth.png',
-    keys: [K(0, 960, 540, 1.05), K(150, 960, 540, 1.12), K(180, 960, 540, 1.12)],
+  { id: 'agents', from: 1500, dur: 180, tex: 'textures/live/13-agent-backends.png',
+    keys: [K(0, 794, 560, 2.05), K(140, 794, 560, 2.12), K(180, 794, 560, 2.12)],
+    caption: '没配渠道，就走本机智能体', sub: '默认 qodercli，回退 qoderclicn / Codex / Claude Code' },
+  { id: 'auth', from: 1680, dur: 150, tex: 'textures/live/14-auth.png',
+    // 静止正视：这一屏是表格，给足阅读时间，不加机位戏
+    keys: [K(0, 794, 480, 2.05), K(150, 794, 480, 2.05)],
     caption: '令牌带前缀校验和，必须过期', sub: '按能力授权 · 可轮换 · 吊销留审计' },
-  { id: 'outro', from: 1710, dur: 180 },
+  { id: 'outro', from: 1830, dur: 180 },
 ];
 
-export const TOTAL = 1890;
+export const TOTAL = 2010;
 
 /* ------------------------------- 开场 ------------------------------- */
 export const Open: React.FC<{ dur: number }> = ({ dur }) => {
@@ -87,7 +96,7 @@ export const Outro: React.FC<{ dur: number }> = ({ dur }) => {
           return (
             <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 18, opacity: p, transform: `translateX(${(1 - p) * 22}px)` }}>
               <span style={{ width: 9, height: 9, borderRadius: 3, background: i === 2 ? LOOK.success : LOOK.brand, flex: 'none' }} />
-              <span style={{ fontSize: 48, lineHeight: '60px', color: LOOK.fg, fontWeight: 500 }}>{t}</span>
+              <span style={{ fontSize: 60, lineHeight: '74px', color: LOOK.fg, fontWeight: 500 }}>{t}</span>
             </div>
           );
         })}
@@ -127,7 +136,7 @@ export const GraphDetail: React.FC = () => {
   return (
     <AbsoluteFill style={{ opacity: o }}>
       <PageCam src="textures/live/10-graph-detail.png" pageH={PAGE_H} ease={camEase}
-        keys={[K(0, 1180, 520, 1.15), K(120, 1180, 520, 1.22), K(150, 1180, 520, 1.22)]} />
+        keys={[K(0, 1080, 560, 1.30), K(120, 1180, 520, 1.36), K(150, 1180, 520, 1.36)]} />
     </AbsoluteFill>
   );
 };
@@ -162,24 +171,25 @@ export const at = (peakFrame: number, srcLagSec: number) => Math.max(0, Math.rou
 
 type Cue = { peak: number; src: string; lagSec: number; vol: number; dur?: number; note: string };
 export const CUES: Cue[] = [
-  { peak: 33, src: 'fs-503815.mp3', lagSec: 1.495, vol: 2.2, dur: 100, note: '开场字距收拢的铺垫（素材峰值 -11.9dB，需增益）' },
-  { peak: 54, src: 'fs-879272.mp3', lagSec: 0.015, vol: 0.55, note: '字标落定' },
-  { peak: 174, src: 'fs-475896.mp3', lagSec: 0.145, vol: 0.42, note: '概览页推近起步' },
-  { peak: 270, src: 'fs-879272.mp3', lagSec: 0.015, vol: 0.30, note: 'KPI 带落定' },
-  { peak: 420, src: 'fs-802119.mp3', lagSec: 0.505, vol: 0.34, note: '切到渠道页的转场' },
-  { peak: 452, src: 'fs-815493.mp3', lagSec: 0.165, vol: 0.50, dur: 12, note: '渠道筛选选中（真实机械开关拟音）' },
-  { peak: 530, src: 'fs-475896.mp3', lagSec: 0.145, vol: 0.30, note: '横移到公众号列表' },
-  { peak: 660, src: 'fs-802119.mp3', lagSec: 0.505, vol: 0.30, note: '切到会话页' },
+  { peak: 20, src: 'fs-503815.mp3', lagSec: 1.495, vol: 2.2, dur: 100, note: '开场字距收拢的铺垫（素材峰值 -11.9dB，需增益）' },
+  // 字标在 f34 落定（实测帧差），不是 f54
+  { peak: 34, src: 'fs-879272.mp3', lagSec: 0.015, vol: 0.55, note: '字标落定' },
+  { peak: 174, src: 'fs-475896.mp3', lagSec: 0.145, vol: 0.42, note: '概览推近起步' },
+  { peak: 270, src: 'fs-879272.mp3', lagSec: 0.015, vol: 0.28, note: 'KPI 带落定' },
+  { peak: 420, src: 'fs-802119.mp3', lagSec: 0.505, vol: 0.34, note: '切到渠道页' },
+  { peak: 530, src: 'fs-475896.mp3', lagSec: 0.145, vol: 0.30, note: '横移到文章列表' },
+  { peak: 660, src: 'fs-802119.mp3', lagSec: 0.505, vol: 0.30, note: '切到会话搜索' },
+  { peak: 684, src: 'fs-475896.mp3', lagSec: 0.145, vol: 0.26, note: '沿搜索结果下移' },
   { peak: 840, src: 'fs-802119.mp3', lagSec: 0.505, vol: 0.32, note: '切到图谱' },
-  { peak: 900, src: 'fs-844398.mp3', lagSec: 0.665, vol: 3.0, dur: 45, note: '图谱全貌揭示的光效音（素材峰值 -18.8dB，需大增益）' },
   { peak: 962, src: 'fs-475896.mp3', lagSec: 0.145, vol: 0.34, note: '推近到图谱中心' },
   { peak: 1140, src: 'fs-802119.mp3', lagSec: 0.505, vol: 0.30, note: '切到需要我' },
-  { peak: 1176, src: 'fs-815493.mp3', lagSec: 0.165, vol: 0.42, dur: 12, note: '选中一条待回复' },
+  { peak: 1230, src: 'fs-475896.mp3', lagSec: 0.145, vol: 0.24, note: '拉远回整个队列' },
   { peak: 1320, src: 'fs-802119.mp3', lagSec: 0.505, vol: 0.30, note: '切到模型渠道' },
-  { peak: 1400, src: 'fs-475896.mp3', lagSec: 0.145, vol: 0.28, note: '下移到路由表' },
-  { peak: 1560, src: 'fs-802119.mp3', lagSec: 0.505, vol: 0.28, note: '切到鉴权' },
-  { peak: 1740, src: 'fs-475896.mp3', lagSec: 0.145, vol: 0.36, note: '收尾三句起' },
-  { peak: 1826, src: 'fs-428073.mp3', lagSec: 0.495, vol: 0.55, dur: 70, note: '字标落定的低频重量' },
+  { peak: 1400, src: 'fs-475896.mp3', lagSec: 0.145, vol: 0.26, note: '下移到路由表' },
+  { peak: 1530, src: 'fs-802119.mp3', lagSec: 0.505, vol: 0.30, note: '切到智能体后端' },
+  { peak: 1710, src: 'fs-802119.mp3', lagSec: 0.505, vol: 0.28, note: '切到鉴权（静止阅读屏）' },
+  { peak: 1860, src: 'fs-475896.mp3', lagSec: 0.145, vol: 0.36, note: '收尾三句起' },
+  { peak: 1956, src: 'fs-428073.mp3', lagSec: 0.495, vol: 0.55, dur: 70, note: '收尾字标落定的低频重量' },
 ];
 
 export const SfxTrack: React.FC = () => (

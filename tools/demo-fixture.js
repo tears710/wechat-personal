@@ -173,7 +173,7 @@ const EXTRA = [
 ];
 for (const [username, name, ch, pool, n] of EXTRA) {
   for (let i = 0; i < n; i++) {
-    addMsg(username, username, pick(pool), NOW - Math.floor(rand() * 30 * DAY), ch === 'direct' ? 'text' : 'app');
+    addMsg(username, username, pick(pool), NOW - Math.floor(rand() * 30 * DAY), (ch === 'official' || ch === 'miniapp') ? 'link' : 'text');
   }
   const list = msgs.get(username).sort((a, b) => a.ts - b.ts);
   msgs.set(username, list);
@@ -181,7 +181,7 @@ for (const [username, name, ch, pool, n] of EXTRA) {
     username, isGroup: false, official: ch === 'official', owner: '', name, nick: name, remark: '',
     lastTs: list[list.length - 1].ts, unread: ch === 'miniapp' ? 3 : 0, summary: list[list.length - 1].text.slice(0, 40),
     members: [username], msgCount: list.length, channel: ch,
-    appTally: ch === 'official' ? { mini: 0, article: n, other: 0 } : ch === 'miniapp' ? { mini: n, article: 0, other: 0 } : null,
+    appTally: (ch === 'official' || ch === 'miniapp') ? { mini: 0, article: n, other: 0 } : null,
   });
 }
 

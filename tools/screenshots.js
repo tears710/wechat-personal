@@ -108,9 +108,19 @@ class CDP {
   })()`);
   await sleep(1500);
 
+  const settle = async () => {
+    // 附件是懒加载的：等 .mmedia 都处理完，否则截图里全是「加载附件…」
+    for (let i = 0; i < 40; i++) {
+      const pending = await c.eval(`document.querySelectorAll('.mmedia:not([data-done])').length`);
+      if (!pending) break;
+      await sleep(250);
+    }
+    await sleep(900);
+  };
   const go = async (tab, extra) => {
     await c.eval(`(async () => { S.tab = '${tab}'; ${extra || ''} await renderTab(); })()`);
-    await sleep(2600);
+    await sleep(2200);
+    await settle();
   };
   const shots = [];
   const take = async (name) => { shots.push(await c.shot(name)); console.log('· ' + name); };
@@ -120,10 +130,11 @@ class CDP {
   await go('chats', "S.chatChannel='official'; S.chat=null;"); await take('03-chats-official');
   await go('chats', "S.chatChannel='miniapp'; S.chat=null;"); await take('04-chats-miniapp');
   await go('chats', "S.chatChannel='group'; S.chat=null;");
-  await c.eval(`(async () => { const row = document.querySelector('#panel [data-chat]'); if (row) { S.chat = row.dataset.chat; await renderTab(); } })()`);
-  await sleep(2600); await take('05-thread');
+  await c.eval(`(async () => { const row = document.querySelector('#panel [data-chat]'); if (row) { S.chat = row.dataset.chat; S.msgQuery = '联调'; await renderTab(); } })()`);
+  await sleep(2200); await settle(); await take('05-thread');
+  await c.eval(`(async () => { S.msgQuery = ''; await renderTab(); })()`); await sleep(1200);
   await go('contacts'); await take('06-contacts');
-  await go('need'); await take('07-needme');
+  await go('need', "S.needStatus='pending'; S.needCat='请求';"); await take('07-needme');
   await go('replies'); await take('08-replies');
   await go('graph', "S.graphView='graph'; S.g=null; S.onto=null;"); await sleep(3500); await take('09-graph');
   await c.eval(`(async () => {

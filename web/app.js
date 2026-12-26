@@ -489,6 +489,9 @@ async function viewApp() {
 async function renderTab() {
   const body = $('#pageBody'), panel = $('#panel');
   if (!body) return;
+  const t = TABS.find(x => x.id === S.tab) || TABS[0];
+  const crumb = document.querySelector('.page-head .crumb');
+  if (crumb) crumb.innerHTML = `${icon(t.icon, 15)} <span style="color:var(--foreground);font-weight:550">${t.name}</span>`;
   if (S.gctl && !(S.tab === 'graph' && S.graphView === 'graph')) {
     const full = $('#gw');
     if (full && full.classList.contains('gfull')) { full.classList.remove('gfull'); document.body.classList.remove('gfull-on'); S.gFullHome = null; }

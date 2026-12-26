@@ -40,17 +40,3 @@ https://freesound.org/people/reathance/sounds/503815/
 CC0-1.0: http://creativecommons.org/publicdomain/zero/1.0/
 Edits: None recorded; update if edited.
 ~~~
-
-~~~text
-fs-844398.mp3 — Mysterious Sparkle Flourish by SkySpeira
-https://freesound.org/people/SkySpeira/sounds/844398/
-CC0-1.0: http://creativecommons.org/publicdomain/zero/1.0/
-Edits: None recorded; update if edited.
-~~~
-
-~~~text
-fs-815493.mp3 — Mechanical switch (latch) 02 by xkeril
-https://freesound.org/people/xkeril/sounds/815493/
-CC0-1.0: http://creativecommons.org/publicdomain/zero/1.0/
-Edits: None recorded; update if edited.
-~~~
