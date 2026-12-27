@@ -27,6 +27,8 @@ Decrypt → model → sense in real time → draft replies. No telemetry, no upl
 | Auto-reply settings | Per-chat config with global guard inheritance, dry-run, send-check before each attempt, idempotency keys, failure breaker. |
 | Model providers | 51 built-in channel presets (Chinese and international vendors, aggregators, local runtimes, self-hosted gateways). Multi-protocol (OpenAI Completions / Responses, Anthropic Messages, Ollama), credential references (keychain / env / local), model discovery, per-purpose routing and fallback. |
 | Agent fallback | With no channel configured — or when every channel fails — AI features run through a locally signed-in agent CLI: **qodercli (default)**, qoderclicn, Codex, Claude Code, Pi, OpenCode, DeepSeek Harness, WorkBuddy, Gemini. Uses their own accounts and quota; this project stores no extra key. |
+| Plugins | Scenario capabilities are plugins, not kernel objects: a directory under `plugins/` gets its own scopes (`<id>.read/write`), routes under `/api/plugin/<id>/`, MCP tools, UI tabs and a settings management page — same tokens, same audit log. |
+| CRM (plugin) | The worked example: a single-creator business pipeline — lead scan, deal board with AI progression, quotes, schedule and routes, receivables, case library that can link an Obsidian vault. |
 | Interfaces | Web console, MCP server, CLI — same data, same tokens. |
 | Desktop | Rust + Tauri shell; spawns the local service and reaps it on exit. |
 

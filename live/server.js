@@ -30,6 +30,7 @@ const replyconfig = require('../core/replyconfig');
 const updater = require('../core/updater');
 const channel = require('../core/channel');
 const agents = require('../core/agents');
+const plugins = require('../core/plugins');
 
 const PORT = Number(process.env.WX_PORT || 8788);
 const HOST = '127.0.0.1';
@@ -390,7 +391,7 @@ const routes = {
 
   'POST /api/update/apply-source': () => updater.applySource(),
 
-  'GET /api/scopes': () => ({ groups: scopes.GROUPS }),
+  'GET /api/scopes': () => ({ groups: scopes.GROUPS.concat(scopes.pluginGroups()) }),
 
   'GET /api/audit': (url) => audit.query({
     action: url.searchParams.get('action') || '', actor: url.searchParams.get('actor') || '',
@@ -608,9 +609,9 @@ const routes = {
     return { state: st, events };
   },
 
-  'POST /api/live/check': () => sync.tick({ force: true }),
+  'POST /api/live/check': () => { const out = sync.tick({ force: true }); emitIndexed(out); return out; },
 
-  'POST /api/sync': () => sync.tick({ force: true }),
+  'POST /api/sync': () => { const out = sync.tick({ force: true }); emitIndexed(out); return out; },
 
   'POST /api/suggest': (url, body) => {
     const chat = body && body.chat;
@@ -651,7 +652,24 @@ const routes = {
       return { csv: toCsv(db.prepare('SELECT * FROM chat ORDER BY last_ts DESC').all()) };
     } finally { db.close(); }
   },
+
+  /* -------- 插件管理（系统级，非插件自身路由） -------- */
+  'GET /api/plugins': () => ({ plugins: plugins.list() }),
+
+  'POST /api/plugins/toggle': (url, body) => plugins.setState(body && body.id, !!(body && body.on)),
+
+  'GET /api/plugins/scripts': () => ({ length: plugins.uiScripts().length }),
 };
+
+/* 插件路由合并（键校验与 ctx.plugin 注入见 core/plugins.js） */
+Object.assign(routes, plugins.routes());
+
+/* 消息索引钩子：手动同步也触发，与后台感知同一条路 */
+function emitIndexed(out) {
+  if (out && out.changed) {
+    try { plugins.emit('messages.indexed', out); } catch (e) {}
+  }
+}
 
 function toCsv(rows) {
   if (!rows.length) return '';
@@ -784,6 +802,24 @@ const server = http.createServer((req, res) => {
     return handleSse(req, res);
   }
 
+  /* 插件：浏览器侧脚本拼接下发（与静态资源同等公开；不含数据） */
+  if (req.method === 'GET' && pathname === '/plugins.js') {
+    res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(plugins.uiScripts());
+    return;
+  }
+  if (req.method === 'GET' && pathname.startsWith('/plugins/')) {
+    const base = path.join(paths.PROJECT, 'plugins');
+    const file = path.join(base, path.normalize(decodeURIComponent(pathname)).replace(/^(\.\.[/\\])+/, ''));
+    if (!file.startsWith(base)) { res.writeHead(403); res.end('forbidden'); return; }
+    fs.readFile(file, (err, buf) => {
+      if (err) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('not found'); return; }
+      res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+      res.end(buf);
+    });
+    return;
+  }
+
   const key = req.method + ' ' + pathname;
   const handler = routes[key];
   if (handler) {
@@ -841,6 +877,7 @@ function startWorker() {
     try {
       const out = sync.tick({ quiet: true });
       try { sender.tickAuto(); } catch (e) { broadcast('error', { error: '自动发送：' + e.message }); }
+      emitIndexed(out);
       if (out.changed) {
         broadcast('change', out);
         broadcast('stats', paths.readJson(path.join(DATA, 'wechat.json'), {}).stats || {});

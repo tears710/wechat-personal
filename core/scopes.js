@@ -1,5 +1,6 @@
 'use strict';
-/* 令牌精细化授权：每个能力一个 scope；旧的 read/write 自动展开，保持兼容。 */
+/* 令牌精细化授权：每个能力一个 scope；旧的 read/write 自动展开，保持兼容。
+   插件 scope 由 core/plugins.js 在加载时注册（<插件id>.read/write/admin）。 */
 
 const GROUPS = [
   { key: 'read', name: '读取', items: [
@@ -36,14 +37,33 @@ const ALL = GROUPS.flatMap(g => g.items.map(i => i.key));
 const READ = GROUPS.find(g => g.key === 'read').items.map(i => i.key);
 const WRITE = [...GROUPS.find(g => g.key === 'write').items.map(i => i.key), 'assist.fill', 'sync.run'];
 
+/* ---------- 插件 scope 注册（core/plugins.js 调用） ---------- */
+const PLUGIN_GROUPS = [];
+const PLUGIN_KEYS = new Set();
+const PLUGIN_ROUTES = new Map(); // 插件id → { read, write }，供 /api/plugin/<id>/ 前缀派发
+function registerPlugin(id, name, items) {
+  const list = (items || []).map(i => ({ key: String(i.key), name: String(i.name || i.key) }));
+  for (const i of list) PLUGIN_KEYS.add(i.key);
+  PLUGIN_GROUPS.push({ key: 'plugin:' + id, name: name + '（插件）', items: list });
+  PLUGIN_ROUTES.set(id, {
+    read: (list.find(i => /\.read$/.test(i.key)) || {}).key,
+    write: (list.find(i => /\.write$/.test(i.key)) || {}).key,
+  });
+}
+function pluginGroups() { return PLUGIN_GROUPS; }
+
+/** scope 是否已知（内置 + 已加载插件注册的） */
+function known(s) { return ALL.includes(s) || PLUGIN_KEYS.has(s); }
+
 /** 兼容旧令牌：read / write 展开成细粒度集合 */
 function expand(scopes) {
   const out = new Set();
   for (const s of scopes || []) {
     if (s === 'read') READ.forEach(x => out.add(x));
     else if (s === 'write') WRITE.forEach(x => out.add(x));
-    else if (s === '*') ALL.forEach(x => out.add(x));
+    else if (s === '*') { ALL.forEach(x => out.add(x)); PLUGIN_KEYS.forEach(x => out.add(x)); }
     else if (ALL.includes(s)) out.add(s);
+    else if (PLUGIN_KEYS.has(s)) out.add(s);
   }
   return [...out];
 }
@@ -75,6 +95,12 @@ const TOOL_SCOPE = {
 
 /** HTTP 路由 → 所需 scope（前缀匹配，写操作按方法区分） */
 function forRoute(method, pathname) {
+  if (pathname.startsWith('/api/plugin/')) {
+    const id = (pathname.split('/')[3] || '').toLowerCase();
+    const m = PLUGIN_ROUTES.get(id);
+    if (method === 'GET') return (m && m.read) || (id + '.read');
+    return (m && m.write) || (id + '.write');
+  }
   if (pathname.startsWith('/api/avatar') || pathname.startsWith('/api/media')) return 'media.read';
   if (pathname.startsWith('/api/export')) return 'export.read';
   if (pathname.startsWith('/api/audit')) return 'audit.read';
@@ -108,4 +134,4 @@ function forRoute(method, pathname) {
   return 'insights.read';
 }
 
-module.exports = { GROUPS, ALL, READ, WRITE, expand, has, TOOL_SCOPE, forRoute };
+module.exports = { GROUPS, ALL, READ, WRITE, expand, has, known, TOOL_SCOPE, forRoute, registerPlugin, pluginGroups };

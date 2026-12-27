@@ -246,7 +246,7 @@ const READ_PRESET = ['chats.read', 'messages.read', 'contacts.read', 'mentions.r
 function normalizeScopes(list) {
   if (!Array.isArray(list) || !list.length) return READ_PRESET.slice();
   const expanded = scopeDefs.expand ? scopeDefs.expand(list) : list;
-  const valid = [...new Set(expanded.filter(s => scopeDefs.ALL.includes(s)))];
+  const valid = [...new Set(expanded.filter(s => scopeDefs.known ? scopeDefs.known(s) : scopeDefs.ALL.includes(s)))];
   if (!valid.length) throw bad('至少要选一个能力');
   return valid;
 }

@@ -44,9 +44,10 @@ npx remotion render src/index.ts Demo out/demo.mp4
 
 ## 改文案不用动代码
 
+在 `video/` 目录下（作者本机命令，工作台来自个人工具链，不在仓库里）：
+
 ```bash
-node ~/.qoder-cn/skills/video-shotcraft/workbench/scripts/open.mjs \
-  .
+node ~/.qoder-cn/skills/video-shotcraft/workbench/scripts/open.mjs .
 ```
 
 浏览器打开 http://localhost:5198，片子已按镜头 / 字幕 / 音效拆成多轨，

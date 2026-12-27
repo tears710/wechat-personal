@@ -27,6 +27,8 @@
 | 自动回复设置 | 按会话配置 + 全局闸门继承、干跑、每次尝试前重验、幂等键、失败熔断。 |
 | 模型接入 | 内置 51 个渠道预置（国内官方、国际官方、聚合网关、本地推理、自建网关）。多协议（OpenAI Completions / Responses、Anthropic Messages、Ollama）、凭据引用（钥匙串/环境变量/本机）、模型发现、按用途路由与回退。 |
 | 智能体兜底 | 没配渠道、或渠道全部失败时，AI 能力走本机已登录的智能体 CLI：**qodercli（默认）**、qoderclicn、Codex、Claude Code、Pi、OpenCode、DeepSeek Harness、WorkBuddy、Gemini。用它们自己的账号与额度，本项目不再存一份密钥。 |
+| 插件 | 场景化能力走插件、不进内核：`plugins/` 下的目录获得专属 scope（`<id>.read/write`）、`/api/plugin/<id>/` 路由、MCP 工具、界面页签与设置管理页——同一套令牌、同一本审计。 |
+| CRM（插件） | 示例插件：单人创作者的商务管线——线索扫描、商机看板（AI 自动推进）、报价单、档期与路线、应收、可挂 Obsidian 的案例库。 |
 | 入口 | Web 控制台、MCP Server、CLI——同一份数据、同一套令牌。 |
 | 桌面 | Rust + Tauri 壳；启动时拉起本地服务，退出时回收。 |
 

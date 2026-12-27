@@ -13,6 +13,8 @@ versioning follows [SemVer](https://semver.org/).
 - 51 built-in model channel presets across Chinese vendors, international vendors, aggregators, local runtimes and self-hosted gateways.
 - Agent execution backends: qodercli (default), qoderclicn, Codex, Claude Code, Pi, OpenCode, DeepSeek Harness, WorkBuddy, Gemini — used when no channel is configured or all channels fail.
 - CLI: `taxonomy`, `providers`, `agents`, `sessions`, `session-revoke`, `token-rotate`, and `--scopes/--desc/--days` on `token-create`.
+- Plugin system: directories under `plugins/` register their own scopes (`<id>.read/write`), routes under `/api/plugin/<id>/`, MCP tools, UI tabs and a settings page with enable/disable; the kernel stays free of business objects, and every plugin write goes through the same audit log.
+- CRM plugin v0.1.0 (`plugins/crm`): single-creator business pipeline — lead scan, deal board with AI progression and manual fallback, quotes, schedule and routes, receivables, case library that can link an Obsidian vault.
 
 ### Changed
 - Validation errors now return HTTP 400 instead of 500.

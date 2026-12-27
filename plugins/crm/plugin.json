@@ -1,0 +1,12 @@
+{
+  "id": "crm",
+  "name": "CRM · 探店",
+  "version": "0.1.0",
+  "description": "单人博主商务管线：线索扫描（宁错杀）、商机看板（AI 自动推进+人工兜底）、报价单据、档期与路线、应收、案例库（可挂 Obsidian vault）。",
+  "scopes": [
+    { "key": "crm.read", "name": "读取 CRM 商机/档期/应收/案例" },
+    { "key": "crm.write", "name": "写入 CRM 业务数据" }
+  ],
+  "pages": ["inbox", "board", "quote", "calendar", "customers", "receivable", "cases"],
+  "hooks": ["messages.indexed"]
+}

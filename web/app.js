@@ -437,7 +437,7 @@ async function pollJob() {
 }
 
 /* -------------------------------- 工作台 -------------------------------- */
-const SETTING_SECTIONS = [['service', '对外服务 MCP / CLI', 'Plug'], ['auth', '鉴权与令牌', 'Lock'], ['models', '模型与 AI 后端', 'Sparkles'], ['audit', '日志审计', 'BookOpen'], ['update', '软件更新', 'Download'], ['auto', '自动回复', 'Send'], ['data', '数据与同步', 'Database'], ['look', '外观', 'Sun']];
+const SETTING_SECTIONS = [['service', '对外服务 MCP / CLI', 'Plug'], ['plugins', '插件', 'Plug'], ['auth', '鉴权与令牌', 'Lock'], ['models', '模型与 AI 后端', 'Sparkles'], ['audit', '日志审计', 'BookOpen'], ['update', '软件更新', 'Download'], ['auto', '自动回复', 'Send'], ['data', '数据与同步', 'Database'], ['look', '外观', 'Sun']];
 
 const TABS = [
   { id: 'overview', name: '概览', icon: 'LayoutDashboard' },
@@ -456,6 +456,7 @@ async function viewApp() {
       <nav class="rail" aria-label="主导航">
         <span class="mark">${markSvg(18)}</span>
         ${TABS.map(t => `<button data-tab="${t.id}" class="${t.id === S.tab ? 'on' : ''}" title="${t.name}" aria-label="${t.name}">${icon(t.icon, 18)}</button>`).join('')}
+        ${(window.__wxPluginTabs || []).map(t => `<button data-tab="${t.id}" class="${t.id === S.tab ? 'on' : ''}" title="${t.name}" aria-label="${t.name}">${icon(t.icon, 18)}</button>`).join('')}
         <span class="sp"></span>
         <button id="themeBtn" title="切换主题" aria-label="切换主题">${icon(S.dark ? 'Sun' : 'Moon', 18)}</button>
         <button id="logoutBtn" title="退出登录" aria-label="退出登录">${icon('LogOut', 18)}</button>
@@ -512,7 +513,11 @@ async function renderTab() {
     else if (S.tab === 'contacts') await tabContacts(panel, body);
     else if (S.tab === 'replies') await tabReplies(panel, body);
     else if (S.tab === 'graph') await tabGraph(panel, body);
-    else await tabSettings(panel, body);
+    else {
+      const pt = (window.__wxPluginTabs || []).find(x => x.id === S.tab);
+      if (pt && typeof pt.render === 'function') await pt.render(panel, body);
+      else await tabSettings(panel, body);
+    }
   } catch (e) {
     panel.innerHTML = '';
     body.innerHTML = `<div class="content">${stateBlock({ err: true, title: '这一页没加载出来', desc: e.message, actions: [{ id: 'retry', label: '重试', primary: true }] })}</div>`;
@@ -2286,6 +2291,35 @@ node bin/wx export --type messages --out ./out.csv</div>
           <span class="mono caption faint">${l.durationMs != null ? l.durationMs + 'ms · ' : ''}${esc((l.at || '').slice(11, 19))}</span></div>`).join('')
           : '<div class="caption muted" style="padding:14px 0">还没有发送记录</div>'}</div>
       </div>`;
+  } else if (sec === 'plugins') {
+    const plg = await api('/api/plugins');
+    S.plugins = plg.plugins || [];
+    html = `
+      <div class="section"><h2>插件</h2>
+        <p class="desc">场景化能力的载体：本地目录加载，业务数据放各自的插件库；路由按 <span class="mono">/api/plugin/&lt;id&gt;/</span> 派发 scope，写操作全程审计。</p>
+        <div class="card" style="padding:4px 16px;margin-bottom:12px">
+          ${S.plugins.map(p => `
+          <div class="checkline" style="align-items:flex-start;padding:12px 0;border-bottom:1px solid var(--surface-border);cursor:default">
+            ${icon('Plug', 15)}
+            <div style="flex:1;min-width:0">
+              <div><span style="font-weight:550">${esc(p.name)}</span> <span class="caption mono muted">v${esc(p.version)}</span>
+                <span class="chip ${p.enabled ? 'success' : ''}" style="margin-left:6px">${p.enabled ? '已启用' : '已停用'}</span>
+                ${p.error ? `<span class="chip danger">${esc(p.error)}</span>` : ''}</div>
+              <div class="caption muted" style="margin-top:2px">${esc(p.description || '')}</div>
+              <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px">
+                ${p.scopes.map(s => `<span class="chip mono" style="height:17px;font-size:12px">${esc(s)}</span>`).join('')}
+                ${p.mcp ? `<span class="chip" style="height:17px;font-size:12px">MCP × ${p.mcp}</span>` : ''}
+                ${p.pages.length ? `<span class="chip" style="height:17px;font-size:12px">页面 × ${p.pages.length}</span>` : ''}
+                ${p.hooks.length ? `<span class="chip" style="height:17px;font-size:12px">钩子 ${p.hooks.join(' ')}</span>` : ''}
+              </div>
+            </div>
+            <button class="btn btn-sm ${p.enabled ? '' : 'btn-brand'}" data-plug="${esc(p.id)}" data-on="${p.enabled ? 0 : 1}">${p.enabled ? '停用' : '启用'}</button>
+          </div>`).join('')}
+        </div>
+        <div class="card" style="padding:13px 16px">
+          <div class="caption muted">市场（P3 规划）：外部插件从远端 index 安装，Ed25519 验签 + scope 确认 + 分阶段落盘，复用软件更新器的签名链路。当前安装方式：把插件目录放进 <span class="mono">plugins/</span>（本地开发模式）。</div>
+        </div>
+      </div>`;
   } else if (sec === 'data') {
     html = `
       <div class="section"><h2>数据与同步</h2>
@@ -2317,6 +2351,14 @@ node bin/wx export --type messages --out ./out.csv</div>
       </div>`;
   }
   body.innerHTML = `<div class="content narrow">${html}</div>`;
+
+  $$('[data-plug]').forEach(b => b.onclick = async () => {
+    try {
+      const r = await api('/api/plugins/toggle', { method: 'POST', body: JSON.stringify({ id: b.dataset.plug, on: b.dataset.on === '1' }) });
+      toast(r.restartRequired ? '已切换 · 重启服务后完全生效' : '已切换');
+    } catch (e) { toast(e.message); }
+    renderTab();
+  });
 
   bindActs({
     copyTok: async () => { await navigator.clipboard.writeText(S.newToken); toast('已复制'); },

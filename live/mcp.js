@@ -13,6 +13,7 @@ const persona = require('../core/persona');
 const insights = require('../core/insights');
 const scopes = require('../core/scopes');
 const summarize = require('../core/summarize');
+const plugins = require('../core/plugins');
 
 const PROTOCOL = '2025-06-18';
 const DATA = paths.DATA;
@@ -216,6 +217,11 @@ function callTool(name, args, granted) {
     build({ quiet: true });
     return { ok: true, saved: r };
   }
+  const pt = plugins.mcpTools().find(t => t.name === name);
+  if (pt) {
+    if (!scopes.has(granted, pt.scope)) throw new Error('令牌缺少能力：' + pt.scope);
+    return pt.handler(a);
+  }
   throw new Error('未知工具：' + name);
 }
 
@@ -233,7 +239,9 @@ function handle(msg, authInfo) {
   }
   if (method === 'notifications/initialized' || method === 'initialized') return null;
   if (method === 'ping') return ok(id, {});
-  if (method === 'tools/list') return ok(id, { tools: TOOLS });
+  if (method === 'tools/list') return ok(id, { tools: TOOLS.concat(plugins.mcpTools().map(t => ({
+    name: t.name, description: t.description, inputSchema: t.inputSchema, annotations: t.annotations,
+  }))) });
   if (method === 'tools/call') {
     try {
       const out = callTool(params && params.name, params && params.arguments, scopes);
