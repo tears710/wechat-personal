@@ -9,6 +9,9 @@ BIN="wechat-personal-desktop"
 OUT="$ROOT/dist/$APP_NAME.app"
 VER="$(node -p "require('$ROOT/package.json').version")"
 
+# panic 位置串不带构建机器的家目录/卷路径（二进制里否则会嵌入绝对路径）
+export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=${HOME}/.cargo=/cargo --remap-path-prefix=${ROOT}=."
+
 if [ ! -f "target/release/$BIN" ]; then
   echo "· 编译 release …"
   cargo build --release
