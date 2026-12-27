@@ -1,44 +1,45 @@
-# 忽略：密钥、解密库、派生数据、个人配置（全部高敏）
-data/
+
+
+
+
+
+
+
+
 !data/.gitkeep
-private/
-*.key
-keys.json
-candidates.jsonl
-decrypted/
-.state*.json
-state.json
-*.entitlements
-*.log
-
-# 系统
-.DS_Store
-node_modules/
-
 # Rust / Tauri
-desktop/target/
-desktop/gen/
-
-# 打包产物
-dist/
-desktop/icons/icon.iconset/
-
 # 个人内部笔记（含本机账号与真实数据，不公开）
-docs/internal-notes.md
-
+# 图表构建回执：含本机绝对路径，只是过程证据，不入库
+# 忽略：密钥、解密库、派生数据、个人配置（全部高敏）
+# 打包产物
 # 本机编译的小工具（源码在仓库，二进制按需 swiftc 生成）
-tools/ocr
-tools/click
-tools/appicon
-
 # 演示数据（虚构，按需生成，不入库）
-data-demo/
-
+# 系统
 # 视频工程：依赖与渲染产物不入库（成片放 docs/demo.mp4）
+*.entitlements
+*.key
+*.log
+.DS_Store
+.archify/
+.state*.json
+candidates.jsonl
+data-demo/
+data/
+decrypted/
+desktop/gen/
+desktop/icons/icon.iconset/
+desktop/target/
+dist/
+docs/architecture/*.json
+docs/internal-notes.md
+keys.json
+node_modules/
+out/
+private/
+state.json
+tools/appicon
+tools/click
+tools/ocr
+video/.remotion/
 video/node_modules/
 video/out/
-video/.remotion/
-
-# 图表构建回执：含本机绝对路径，只是过程证据，不入库
-docs/architecture/*.json
-.archify/
