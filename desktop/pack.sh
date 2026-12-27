@@ -12,17 +12,22 @@ VER="$(node -p "require('$ROOT/package.json').version")"
 # 编译在固定的中性目录做：代码生成会把 CARGO_MANIFEST_DIR 派生串写进二进制
 # （--remap-path-prefix 只作用于 span 路径，管不到这类数据串），隔离后产物
 # 不再携带构建机的家目录或卷路径；固定路径也保住跨版本发布的 cargo 增量缓存。
+# tauri.conf.json 的 resources 引用 ../core 等同级目录，隔离目录要带上整份应用面。
 ISOLATED="${TMPDIR:-/tmp}/wx-desktop-build"
 REMAP="--remap-path-prefix=${HOME}/.cargo=/cargo --remap-path-prefix=$ISOLATED=/wx-desktop"
 
 if [ ! -f "target/release/$BIN" ]; then
   echo "· 编译 release（隔离目录 $ISOLATED）…"
   rm -rf "$ISOLATED"
-  mkdir -p "$ISOLATED"
-  rsync -a --exclude target --exclude .DS_Store ./ "$ISOLATED/"
-  ( cd "$ISOLATED" && RUSTFLAGS="$REMAP" cargo build --release )
+  mkdir -p "$ISOLATED/desktop"
+  rsync -a --exclude target --exclude .DS_Store ./ "$ISOLATED/desktop/"
+  for d in core live web wxkey bin; do
+    rsync -a --exclude .DS_Store "$ROOT/$d/" "$ISOLATED/$d/"
+  done
+  cp "$ROOT/package.json" "$ISOLATED/package.json"
+  ( cd "$ISOLATED/desktop" && RUSTFLAGS="$REMAP" cargo build --release )
   mkdir -p target/release
-  cp "$ISOLATED/target/release/$BIN" target/release/
+  cp "$ISOLATED/desktop/target/release/$BIN" target/release/
 fi
 
 echo "· 组装 $OUT"
