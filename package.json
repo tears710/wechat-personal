@@ -1,6 +1,6 @@
 {
   "name": "wechat-personal",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "本地微信数据资产化：取密钥 → 解密 → 本体建模 → 实时感知 → 回复建议（全程本地，零外传）",
   "type": "commonjs",

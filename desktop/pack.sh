@@ -7,6 +7,7 @@ ROOT="$(cd .. && pwd)"
 APP_NAME="个人数据台"
 BIN="wechat-personal-desktop"
 OUT="$ROOT/dist/$APP_NAME.app"
+VER="$(node -p "require('$ROOT/package.json').version")"
 
 if [ ! -f "target/release/$BIN" ]; then
   echo "· 编译 release …"
@@ -37,8 +38,8 @@ cat > "$OUT/Contents/Info.plist" <<PLIST
   <key>CFBundleDisplayName</key><string>$APP_NAME</string>
   <key>CFBundleExecutable</key><string>$BIN</string>
   <key>CFBundleIdentifier</key><string>com.tears710.wechat-personal</string>
-  <key>CFBundleVersion</key><string>0.1.0</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleVersion</key><string>$VER</string>
+  <key>CFBundleShortVersionString</key><string>$VER</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleIconFile</key><string>icon.icns</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>

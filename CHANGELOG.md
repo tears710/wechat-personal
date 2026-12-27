@@ -5,6 +5,8 @@ versioning follows [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-27
+
 ### Added
 - Chat channels: official accounts, mini-program notifications, system accounts and WeCom contacts are classified separately from group categories, with explicit rules and a channel filter.
 - Taxonomy management: custom group categories with optional match words that join the AI pass, rename/merge/delete for both categories and tags, tag colours and notes, bulk categorise and reset-to-AI. Manual edits are overlaid on reads immediately.
