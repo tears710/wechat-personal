@@ -1,6 +1,6 @@
 [package]
 name = "wechat-personal-desktop"
-version = "0.1.0"
+version = "0.2.0"
 description = "个人数据台桌面版"
 edition = "2021"
 
