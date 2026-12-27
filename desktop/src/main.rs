@@ -42,9 +42,9 @@ fn project_dir() -> PathBuf {
             }
         }
     }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .map(|p| p.to_path_buf())
+    std::env::var("CARGO_MANIFEST_DIR")
+        .ok()
+        .and_then(|d| PathBuf::from(d).parent().map(|p| p.to_path_buf()))
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
