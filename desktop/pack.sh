@@ -9,12 +9,20 @@ BIN="wechat-personal-desktop"
 OUT="$ROOT/dist/$APP_NAME.app"
 VER="$(node -p "require('$ROOT/package.json').version")"
 
-# panic 位置串不带构建机器的家目录/卷路径（二进制里否则会嵌入绝对路径）
-export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=${HOME}/.cargo=/cargo --remap-path-prefix=${ROOT}=."
+# 编译在固定的中性目录做：代码生成会把 CARGO_MANIFEST_DIR 派生串写进二进制
+# （--remap-path-prefix 只作用于 span 路径，管不到这类数据串），隔离后产物
+# 不再携带构建机的家目录或卷路径；固定路径也保住跨版本发布的 cargo 增量缓存。
+ISOLATED="${TMPDIR:-/tmp}/wx-desktop-build"
+REMAP="--remap-path-prefix=${HOME}/.cargo=/cargo --remap-path-prefix=$ISOLATED=/wx-desktop"
 
 if [ ! -f "target/release/$BIN" ]; then
-  echo "· 编译 release …"
-  cargo build --release
+  echo "· 编译 release（隔离目录 $ISOLATED）…"
+  rm -rf "$ISOLATED"
+  mkdir -p "$ISOLATED"
+  rsync -a --exclude target --exclude .DS_Store ./ "$ISOLATED/"
+  ( cd "$ISOLATED" && RUSTFLAGS="$REMAP" cargo build --release )
+  mkdir -p target/release
+  cp "$ISOLATED/target/release/$BIN" target/release/
 fi
 
 echo "· 组装 $OUT"
