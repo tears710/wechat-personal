@@ -58,6 +58,28 @@ npm run desktop:pack    # macOS：dist/个人数据台.app
 ```
 
 Windows 见第 7 节。桌面壳只做三件事：起本地服务、开窗口指向回环地址、退出时收掉子进程。服务代码随包携带，换台机器也能开。
+壳内 WKWebView 不处理新窗口：`target="_blank"` 链接（如多账号页「桌面」noVNC）在桌面版统一交系统默认浏览器打开，普通浏览器行为不变。
+
+### 2.4 本机安装（复用已有数据）
+
+```bash
+npm run desktop:pack                            # 产出 dist/个人数据台.app
+cp -R dist/个人数据台.app /Applications/
+APP="/Applications/个人数据台.app/Contents/Resources/app"
+ln -s "$PWD/data-active" "$APP/data-active"     # 派生数据指向仓库现有目录
+ln -s "$PWD/data-global" "$APP/data-global"     # 登录态/账号注册表跨包共享
+open /Applications/个人数据台.app
+```
+
+两条符号链接是本机配置，不写进包体：新机器不建链接，首启走初始化向导用自己的数据。
+密钥工作区在 home 目录（`~/.wechat-personal-active`），天然跨包共享，无需链接。
+8788 端口同一时刻只容一个实例：起桌面版前先停掉 `npm run serve` 等其他服务进程。
+已安装包的 `Resources/app` 是打包时副本：仓库改了 core/live/web/wxkey/bin/plugins 后，
+要么 `npm run desktop:pack` 重装，要么 rsync 这些目录进 `/Applications/个人数据台.app/Contents/Resources/app/` 再重启，否则服务跑旧代码。
+GUI 双击启动的 PATH 不含 shell 路径，壳会按常见安装位探测 node（也可 `WX_NODE` 显式指定）。
+数据在外置卷（如 /Volumes/External）时，macOS 会拦 .app 的外置卷访问：表现为服务进程卡在
+SQLite open() 不监听。给「个人数据台」授完全磁盘访问权限（或在外置卷访问弹窗点允许）后即恢复；
+终端血统的进程（npm run serve）不受此限，可用作判别对照。
 
 ---
 

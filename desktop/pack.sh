@@ -21,7 +21,7 @@ if [ ! -f "target/release/$BIN" ]; then
   rm -rf "$ISOLATED"
   mkdir -p "$ISOLATED/desktop"
   rsync -a --exclude target --exclude .DS_Store ./ "$ISOLATED/desktop/"
-  for d in core live web wxkey bin; do
+  for d in core live web wxkey bin plugins; do
     rsync -a --exclude .DS_Store "$ROOT/$d/" "$ISOLATED/$d/"
   done
   cp "$ROOT/package.json" "$ISOLATED/package.json"
@@ -39,7 +39,7 @@ printf 'APPL????' > "$OUT/Contents/PkgInfo"
 
 # 服务代码随包走：换台机器也能开，不再依赖编译期路径
 mkdir -p "$OUT/Contents/Resources/app"
-for d in core live web wxkey bin; do
+for d in core live web wxkey bin plugins; do
   cp -R "$ROOT/$d" "$OUT/Contents/Resources/app/$d"
 done
 cp "$ROOT/package.json" "$OUT/Contents/Resources/app/package.json"

@@ -205,6 +205,8 @@ function buildSuggestions(model, ontology, opts = {}) {
       if (!meta.isGroup && MARKETING_RE.test(m.text)) continue;
       // 只保留近 30 天，避免历史噪音
       if (m.ts < now - (opts.windowDays || 90) * 86400) continue;
+      // 超过跟进时限仍无响应：默认不再跟进
+      if (now - m.ts > (opts.maxWaitHours || 120) * 3600) continue;
       events.push({
         chat, chatName: meta.name, isGroup: meta.isGroup,
         ts: m.ts, sender: m.sender, fromLabel: nameOf(m.sender) || m.senderHint || m.sender,

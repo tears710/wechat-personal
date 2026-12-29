@@ -58,15 +58,26 @@ export const SHOTS: Shot[] = [
     caption: '51 个渠道预置，选中就填好', sub: '协议 · Base URL · 环境变量名，密钥仍你自己填' },
   { id: 'agents', from: 1500, dur: 180, tex: 'textures/live/13-agent-backends.png',
     keys: [F(0, 0, 1.55, 300), F(30, 0, 1.55, 300), F(150, 0, 1.62, 700), F(180, 0, 1.62, 700)],
-    caption: '没配渠道，就走本机智能体', sub: '默认 qodercli，回退 qoderclicn / Codex / Claude Code' },
+    caption: '渠道直连优先，CLI 兜底是显式开关', sub: '默认百炼直连 · 无渠道回本地启发式并标注来源' },
   { id: 'auth', from: 1680, dur: 150, tex: 'textures/live/14-auth.png',
     // 静止正视：表格屏，给足阅读时间
     keys: [F(0, 0, 1.55, 480), F(150, 0, 1.55, 480)],
     caption: '令牌带前缀校验和，必须过期', sub: '按能力授权 · 可轮换 · 吊销留审计' },
-  { id: 'outro', from: 1830, dur: 180 },
+  { id: 'notify', from: 1830, dur: 240, tex: 'textures/live/16-crm-notify.png',
+    // 推近：从选群器到逐群预览的缺变量拦截
+    keys: [F(0, 0, 1.00, 540), F(30, 0, 1.00, 540), F(150, 0, 1.45, 430), F(240, 0, 1.45, 430)],
+    caption: '一份模板，发给一组项目群', sub: '逐群渲染 · 缺变量拦截 · 入队走发送闸门' },
+  { id: 'media', from: 2070, dur: 240, tex: 'textures/live/17-thread-media.png',
+    // 纵向下移：图片下载钮 → 表情字形 → 视频封面
+    keys: [F(0, 0, 1.35, 420), F(30, 0, 1.35, 420), F(150, 0, 1.35, 760), F(240, 0, 1.35, 760)],
+    caption: '图片视频表情，都在会话里', sub: '附件可下载 · 表情成字形 · 加密图诚实标注' },
+  { id: 'links', from: 2310, dur: 180, tex: 'textures/live/18-thread-links.png',
+    keys: [F(0, 0, 1.30, 400), F(30, 0, 1.30, 400), F(120, 0, 1.30, 640), F(180, 0, 1.30, 640)],
+    caption: '网页地址，点得出去', sub: '消息链接可点 · 卡片打开网页 · 桌面交系统浏览器' },
+  { id: 'outro', from: 2490, dur: 180 },
 ];
 
-export const TOTAL = 2010;
+export const TOTAL = 2670;
 
 /* ------------------------------- 开场 ------------------------------- */
 export const Open: React.FC<{ dur: number }> = ({ dur }) => {
@@ -204,8 +215,13 @@ export const CUES: Cue[] = [
   { peak: 1400, src: 'fs-475896.mp3', lagSec: 0.147, vol: 0.26, note: '下移到路由表' },
   { peak: 1530, src: 'fs-802119.mp3', lagSec: 0.241, vol: 0.30, note: '切到智能体后端' },
   { peak: 1710, src: 'fs-802119.mp3', lagSec: 0.241, vol: 0.28, note: '切到鉴权（静止阅读屏）' },
-  { peak: 1860, src: 'fs-475896.mp3', lagSec: 0.147, vol: 0.36, note: '收尾三句起' },
-  { peak: 1956, src: 'fs-428073.mp3', lagSec: 0.629, vol: 0.55, dur: 70, note: '收尾字标落定的低频重量' },
+  { peak: 1830, src: 'fs-802119.mp3', lagSec: 0.241, vol: 0.30, note: '切到群通知' },
+  { peak: 1950, src: 'fs-475896.mp3', lagSec: 0.147, vol: 0.26, note: '推近逐群预览' },
+  { peak: 2070, src: 'fs-802119.mp3', lagSec: 0.241, vol: 0.30, note: '切到媒体会话' },
+  { peak: 2190, src: 'fs-475896.mp3', lagSec: 0.147, vol: 0.26, note: '下移到表情与视频' },
+  { peak: 2310, src: 'fs-802119.mp3', lagSec: 0.241, vol: 0.28, note: '切到链接卡片' },
+  { peak: 2520, src: 'fs-475896.mp3', lagSec: 0.147, vol: 0.36, note: '收尾三句起' },
+  { peak: 2616, src: 'fs-428073.mp3', lagSec: 0.629, vol: 0.55, dur: 70, note: '收尾字标落定的低频重量' },
 ];
 
 export const SfxTrack: React.FC = () => (

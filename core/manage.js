@@ -68,6 +68,7 @@ function cleanPatch(kind, patch) {
   if ('relationNote' in patch) p.relationNote = String(patch.relationNote || '').slice(0, 300);
   if ('importance' in patch) p.importance = Math.max(0, Math.min(3, Number(patch.importance) || 0));
   if (kind === 'chat') {
+    if ('name' in patch) p.name = String(patch.name || '').slice(0, 60);
     if ('category' in patch) p.category = String(patch.category || '').slice(0, 20);
     if ('org' in patch) p.org = String(patch.org || '').slice(0, 40);
     if ('project' in patch) p.project = String(patch.project || '').slice(0, 40);

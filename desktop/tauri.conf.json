@@ -8,6 +8,7 @@
     "devUrl": "http://127.0.0.1:8788"
   },
   "app": {
+    "withGlobalTauri": true,
     "windows": [
       {
         "title": "个人数据台",
@@ -43,6 +44,7 @@
       "../web": "app/web",
       "../wxkey": "app/wxkey",
       "../bin": "app/bin",
+      "../plugins": "app/plugins",
       "../package.json": "app/package.json"
     },
     "windows": {

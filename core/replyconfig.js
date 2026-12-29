@@ -56,6 +56,7 @@ function cleanChat(p) {
   const out = {};
   if (!p || typeof p !== 'object') return out;
   if ('enabled' in p) out.enabled = !!p.enabled;
+  if ('dryRun' in p) out.dryRun = !!p.dryRun;
   if ('mode' in p) out.mode = ['inherit', 'off', 'confirm', 'auto'].includes(p.mode) ? p.mode : 'inherit';
   if ('groupType' in p) out.groupType = ['internal', 'external', 'unknown'].includes(p.groupType) ? p.groupType : 'unknown';
   if ('robotDisplayName' in p) out.robotDisplayName = String(p.robotDisplayName || '').slice(0, 40);
@@ -90,7 +91,8 @@ function effective(username, chatName, detectedAlias) {
     robotDisplayNameFrom: ov.robotDisplayName ? 'chat' : (detectedAlias ? 'detected' : ''),
     detectedAlias: detectedAlias || '',
     note: ov.note || '',
-    dryRun: c.dryRun,
+    dryRun: ov.dryRun !== undefined ? ov.dryRun : c.dryRun,
+    dryRunFrom: ov.dryRun !== undefined ? 'chat' : 'global',
     guard, guardFrom: from,
     execution: c.execution,
     failover: c.failover,

@@ -6,6 +6,7 @@
  */
 const db = require('./db');
 const scan = require('./scan');
+const notify = require('./notify');
 
 /* ---------------- 工具 ---------------- */
 function withDb(fn) {
@@ -401,7 +402,8 @@ const hooks = {
 };
 
 /* ---------------- 导出（加载器契约） ---------------- */
-module.exports = { routes, mcpTools, hooks, migrate: db.migrate, bootstrap, chatDisplayName };
+Object.assign(routes, notify.routes);
+module.exports = { routes, mcpTools: mcpTools.concat(notify.mcpTools), hooks, migrate: db.migrate, bootstrap, chatDisplayName, tick: () => notify.tickAuto() };
 
 /* 进程内首次加载即迁移（幂等） */
 db.migrate();

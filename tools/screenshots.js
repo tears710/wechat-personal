@@ -151,6 +151,31 @@ class CDP {
   await c.eval(`(() => { const h = [...document.querySelectorAll('h2')].find(x => x.textContent.includes('AI 执行后端')); if (h) h.scrollIntoView({ block: 'start' }); })()`);
   await sleep(1200); await take('13-agent-backends');
   await go('settings', "S.settingsSection='auth';"); await take('14-auth');
+  await go('crm'); await sleep(1500);
+  await c.eval(`(() => { const b = document.querySelector('[data-crm="board"]'); if (b) b.click(); })()`);
+  await sleep(1800); await take('15-crm-board');
+  await c.eval(`(() => { const b = document.querySelector('[data-crm="notify"]'); if (b) b.click(); })()`);
+  await sleep(1800);
+  await c.eval(`(() => { const rows = [...document.querySelectorAll('[data-nsel]')].slice(0, 3); rows.forEach(r => r.click()); })()`);
+  await sleep(1500);
+  await c.eval(`(() => { const b = document.getElementById('crmNExpand'); if (b) b.click(); })()`);
+  await sleep(1200);
+  for (let i = 0; i < 6; i++) {
+    const left = await c.eval(`(() => {
+      const inp = document.querySelector('[data-nfix]');
+      if (!inp) return 0;
+      inp.value = '01-08';
+      inp.dispatchEvent(new Event('change'));
+      return 1;
+    })()`);
+    if (!left) break;
+    await sleep(500);
+  }
+  await sleep(800); await take('16-crm-notify');
+  await go('chats', "S.chatChannel=''; S.chat='demo_core@chatroom'; S.msgQuery='';");
+  await sleep(1500); await settle(); await take('17-thread-media');
+  await go('chats', "S.chat='gh_demo_tech'; S.msgQuery='';");
+  await sleep(1500); await settle(); await take('18-thread-links');
 
   const failed = await c.eval(`document.body.innerText.includes('这一页没加载出来')`);
   console.log(JSON.stringify({ ok: !failed && !c.errors.length, count: shots.length, out: OUT, errors: c.errors.slice(0, 3) }, null, 2));

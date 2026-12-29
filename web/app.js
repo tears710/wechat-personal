@@ -9,6 +9,16 @@ const pad = (n) => String(n).padStart(2, '0');
 const DAY = 86400;
 const WEEK = '日一二三四五六';
 
+/* 桌面壳的 WKWebView 不处理 _blank 新窗口（点「桌面」等链接无反应）：
+   桌面环境统一交系统默认浏览器；普通浏览器保持原生行为。 */
+document.addEventListener('click', (e) => {
+  const a = e.target.closest && e.target.closest('a[target="_blank"]');
+  if (!a || !window.__TAURI__ || !window.__TAURI__.core) return;
+  e.preventDefault();
+  window.__TAURI__.core.invoke('open_external', { url: a.href })
+    .catch(() => window.open(a.href, '_blank', 'noopener'));
+}, true);
+
 function fmtTime(ts, withDate) {
   if (!ts) return '';
   const d = new Date(ts * 1000), now = new Date();
@@ -46,15 +56,129 @@ function highlight(text, q) {
   if (i < 0) return esc(t);
   return esc(t.slice(0, i)) + '<mark class="hl">' + esc(t.slice(i, i + q.length)) + '</mark>' + esc(t.slice(i + q.length));
 }
+/* 微信经典表情 token → Unicode 字形。渲染后处理：搜索/高亮仍作用于原始 token，
+   命中高亮时 token 被 <mark> 拆开则保持字面（不破坏 mark 结构）。 */
+const WX_EMOJI = {
+  '微笑': '😊', '撇嘴': '😕', '色': '😍', '发呆': '😳', '得意': '😏', '流泪': '😢', '害羞': '😊', '闭嘴': '🤐',
+  '睡': '😴', '大哭': '😭', '尴尬': '😅', '发怒': '😡', '调皮': '😜', '呲牙': '😁', '惊讶': '😲', '难过': '😞',
+  '酷': '😎', '冷汗': '😓', '抓狂': '😫', '吐': '🤮', '偷笑': '🤭', '可爱': '😊', '白眼': '🙄', '傲慢': '😤',
+  '饥饿': '🤤', '困': '😪', '惊恐': '😱', '流汗': '😓', '憨笑': '😄', '大兵': '🫡', '奋斗': '💪', '咒骂': '🤬',
+  '疑问': '❓', '嘘': '🤫', '晕': '😵', '折磨': '😖', '衰': '😞', '骷髅': '💀', '敲打': '🔨', '再见': '👋',
+  '擦汗': '😅', '抠鼻': '🤏', '鼓掌': '👏', '糗大了': '😳', '坏笑': '😏', '左哼哼': '😤', '右哼哼': '😤', '哈欠': '🥱',
+  '鄙视': '😒', '委屈': '🥺', '快哭了': '😢', '阴险': '😈', '亲亲': '😘', '吓': '😨', '可怜': '🥺', '菜刀': '🔪',
+  '西瓜': '🍉', '啤酒': '🍺', '篮球': '🏀', '乒乓': '🏓', '咖啡': '☕', '饭': '🍚', '猪头': '🐷', '玫瑰': '🌹',
+  '凋谢': '🥀', '示爱': '💗', '爱心': '❤️', '心碎': '💔', '蛋糕': '🎂', '闪电': '⚡', '炸弹': '💣', '刀': '🔪',
+  '足球': '⚽', '瓢虫': '🐞', '便便': '💩', '月亮': '🌙', '太阳': '🌞', '礼物': '🎁', '拥抱': '🤗', '强': '👍',
+  '弱': '👎', '握手': '🤝', '胜利': '✌️', '抱拳': '🙏', '勾引': '👆', '拳头': '✊', '差劲': '👎', '爱你': '💗',
+  'NO': '🙅', 'OK': '👌', '爱情': '💑', '飞吻': '😘', '跳跳': '🤸', '发抖': '🥶', '怄火': '😤', '转圈': '🌀',
+  '磕头': '🙇', '回头': '🔙', '跳绳': '🪢', '挥手': '👋', '激动': '🤩', '街舞': '🕺', '献吻': '😘', '左太极': '☯️',
+  '右太极': '☯️', '嘿哈': '😆', '捂脸': '🤦', '奸笑': '😏', '机智': '🤓', '皱眉': '😟', '耶': '✌️', '吃瓜': '🍉',
+  '加油': '💪', '汗': '😅', '天啊': '😱', 'Emm': '😑', '社会社会': '🤙', '旺柴': '🐶', '好的': '👌', '打脸': '👋',
+  '哇': '😮', '翻白眼': '🙄', '666': '👍', '让我看看': '👀', '叹气': '😮‍💨', '苦涩': '😖', '裂开': '💔', '嘴唇': '💋',
+  '破涕为笑': '😂', '笑脸': '😄', '流泪': '😢', '得意': '😏', '呲牙': '😁', '微笑': '😊', '拳头': '✊', '胜利': '✌️',
+  '抱拳': '🙏', '强': '👍', '握手': '🤝', 'OK': '👌', '爱心': '❤️', '心碎': '💔', '玫瑰': '🌹', '凋谢': '🥀',
+  '蛋糕': '🎂', '礼物': '🎁', '太阳': '🌞', '月亮': '🌙', '闪电': '⚡', '炸弹': '💣', '足球': '⚽', '咖啡': '☕',
+  '饭': '🍚', '猪头': '🐷', '西瓜': '🍉', '啤酒': '🍺', '便便': '💩', '骷髅': '💀', '外星人': '👽', '机器人': '🤖',
+  '猫': '🐱', '狗': '🐶', '老鼠': '🐭', '兔子': '🐰', '老虎': '🐯', '龙': '🐲', '蛇': '🐍', '马': '🐴', '羊': '🐑',
+  '猴': '🐵', '鸡': '🐔', '企鹅': '🐧', '鸟': '🐦', '青蛙': '🐸', '乌龟': '🐢', '鱼': '🐟', '虾': '🦐', '蟹': '🦀',
+  '章鱼': '🐙', '蜗牛': '🐌', '毛虫': '🐛', '蚂蚁': '🐜', '蜜蜂': '🐝', '瓢虫': '🐞', '蜘蛛': '🕷️', '恐龙': '🦕',
+  '鲸鱼': '🐳', '海豚': '🐬', '熊猫': '🐼', '考拉': '🐨', '骆驼': '🐫', '长颈鹿': '🦒', '大象': '🐘', '犀牛': '🦏',
+  '河马': '🦛', '牛': '🐮', '斑马': '🦓', '鹿': '🦌', '绵羊': '🐏', '山羊': '🐐', '猪': '🐖', '野猪': '🐗',
+  '狼': '🐺', '狐狸': '🦊', '浣熊': '🦝', '狮子': '🦁', '豹': '🐆', '独角兽': '🦄', '蝙蝠': '🦇', '熊': '🐻',
+  '刺猬': '🦔', '松鼠': '🐿️', '火鸡': '🦃', '孔雀': '🦚', '鹦鹉': '🦜', '天鹅': '🦢', '鸽子': '🕊️', '鹰': '🦅',
+  '鸭子': '🦆', '猫头鹰': '🦉', '海豹': '🦭', '鲨鱼': '🦈', '河豚': '🐡', '热带鱼': '🐠', '蝴蝶': '🦋', '细菌': '🦠',
+  '花': '🌸', '樱花': '🌸', '郁金香': '🌷', '向日葵': '🌻', '芙蓉': '🌺', '莲花': '🪷', '蘑菇': '🍄', '栗子': '🌰',
+  '面包': '🍞', '面条': '🍜', '米饭': '🍚', '咖喱': '🍛', '寿司': '🍣', '便当': '🍱', '饺子': '🥟', '煎蛋': '🍳',
+  '火锅': '🍲', '沙拉': '🥗', '爆米花': '🍿', '冰淇淋': '🍨', '刨冰': '🍧', '派': '🥧', '巧克力': '🍫', '糖果': '🍬',
+  '棒棒糖': '🍭', '布丁': '🍮', '蜂蜜': '🍯', '奶瓶': '🍼', '牛奶': '🥛', '茶': '🍵', '清酒': '🍶', '香槟': '🍾',
+  '葡萄酒': '🍷', '鸡尾酒': '🍸', '热带饮料': '🍹', '干杯': '🍻', '碰杯': '🥂', '威士忌': '🥃', '苏打': '🥤',
+  '珍珠奶茶': '🧋', '果汁': '🧃', '冰块': '🧊', '筷子': '🥢', '餐具': '🍽️', '刀叉': '🍴', '勺子': '🥄',
+  '圣诞树': '🎄', '火花': '🎇', '烟火': '🎆', '气球': '🎈', '派对': '🎉', '彩带': '🎊', '七夕': '🎋', '门松': '🎍',
+  '人偶': '🎎', '鲤鱼旗': '🎏', '风铃': '🎐', '月见': '🎑', '红包': '🧧', '丝带': '🎀', '入场券': '🎟️', '门票': '🎫',
+  '军功章': '🎖️', '奖杯': '🏆', '奖牌': '🏅', '金牌': '🥇', '银牌': '🥈', '铜牌': '🥉', '棒球': '⚾', '垒球': '🥎',
+  '排球': '🏐', '橄榄球': '🏈', '网球': '🎾', '飞盘': '🥏', '保龄球': '🎳', '板球': '🏏', '曲棍球': '🏑', '冰球': '🏒',
+  '羽毛球': '🏸', '拳击': '🥊', '道服': '🥋', '球门': '🥅', '高尔夫': '⛳', '滑冰': '⛸️', '钓鱼': '🎣', '潜水': '🤿',
+  '跑步衫': '🎽', '滑雪': '🎿', '雪橇': '🛷', '冰壶': '🥌', '靶心': '🎯', '悠悠球': '🪀', '风筝': '🪁', '水枪': '🔫',
+  '台球': '🎱', '水晶球': '🔮', '魔棒': '🪄', '游戏手柄': '🎮', '摇杆': '🕹️', '老虎机': '🎰', '骰子': '🎲', '拼图': '🧩',
+  '泰迪熊': '🧸', '皮纳塔': '🪅', '套娃': '🪆', '黑桃': '♠️', '红心': '♥️', '方块': '♦️', '梅花': '♣️', '象棋': '♟️',
+  '小丑牌': '🃏', '麻将': '🀄', '花牌': '🎴', '面具': '🎭', '画框': '🖼️', '调色板': '🎨', '线': '🧵', '针': '🪡',
+  '毛线': '🧶', '结': '🪢', '眼镜': '👓', '墨镜': '🕶️', '护目镜': '🥽', '白大褂': '🥼', '救生衣': '🦺', '领带': '👔',
+  'T恤': '👕', '牛仔': '👖', '围巾': '🧣', '手套': '🧤', '外套': '🧥', '袜子': '🧦', '连衣裙': '👗', '和服': '👘',
+  '纱丽': '🥻', '泳衣': '🩱', '内裤': '🩲', '短裤': '🩳', '比基尼': '👙', '女装': '👚', '钱包': '👛', '手提包': '👜',
+  '购物袋': '🛍️', '书包': '🎒', '凉鞋': '🩴', '皮鞋': '👞', '运动鞋': '👟', '登山鞋': '🥾', '平底鞋': '🥿',
+  '高跟鞋': '👠', '女凉鞋': '👡', '芭蕾舞鞋': '🩰', '女靴': '👢', '皇冠': '👑', '女帽': '👒', '礼帽': '🎩',
+  '毕业帽': '🎓', '棒球帽': '🧢', '军盔': '🪖', '救援盔': '⛑️', '念珠': '📿', '口红': '💄', '戒指': '💍', '宝石': '💎',
+  '静音': '🔇', '低音': '🔈', '中音': '🔉', '高音': '🔊', '喇叭': '📢', '扩音': '📣', '铃': '🔔', '静音铃': '🔕',
+  '乐谱': '🎼', '音符': '🎵', '多音符': '🎶', '麦克风': '🎙️', '滑块': '🎚️', '旋钮': '🎛️', '话筒': '🎤', '耳机': '🎧',
+  '收音机': '📻', '萨克斯': '🎷', '吉他': '🎸', '键盘': '🎹', '小号': '🎺', '小提琴': '🎻', '班卓': '🪕', '鼓': '🥁',
+  '长鼓': '🪘', '手机': '📱', '来电': '📲', '电话': '☎️', '听筒': '📞', '传呼': '📟', '传真': '📠', '电池': '🔋',
+  '低电': '🪫', '插头': '🔌', '电脑': '💻', '桌面': '🖥️', '打印机': '🖨️', '键盘⌨': '⌨️', '鼠标': '🖱️',
+  '轨迹球': '🖲️', '磁盘': '💽', '软盘': '💾', '光盘': '💿', 'DVD': '📀', '算盘': '🧮', '摄像机': '🎥', '胶片': '🎞️',
+  '放映': '📽️', '场记': '🎬', '电视': '📺', '相机': '📷', '闪光': '📸', '录像': '📹', '磁带': '📼', '放大镜': '🔍',
+  '右放大': '🔎', '蜡烛': '🕯️', '灯泡': '💡', '手电': '🔦', '灯笼': '🏮', '油灯': '🪔', '笔记本': '📔', '闭合书': '📕',
+  '打开书': '📖', '绿书': '📗', '蓝书': '📘', '橙书': '📙', '书': '📚', '账本': '📒', '页': '📃', '卷轴': '📜',
+  '报纸': '📰', '卷报': '🗞️', '标签页': '📑', '书签': '🔖', '标签': '🏷️', '钱袋': '💰', '硬币': '🪙', '日元': '💴',
+  '美元': '💵', '欧元': '💶', '英镑': '💷', '长翅膀钱': '💸', '信用卡': '💳', '收据': '🧾', '图表': '💹', '信封': '✉️',
+  '邮件': '📧', '来信': '📨', '发件': '📤', '收件': '📥', '包裹': '📦', '闭信箱': '📫', '开信箱': '📪', '邮筒': '📮',
+  '投票': '🗳️', '铅笔': '✏️', '钢笔': '🖋️', '笔': '🖊️', '画笔': '🖌️', '蜡笔': '🖍️', '备忘录': '📝', '公文包': '💼',
+  '文件夹': '📁', '开文件夹': '📂', '卡片索引': '🗂️', '日历': '📅', '撕历': '📆', '卡片盒': '🗃️', '文件柜': '🗄️',
+  '垃圾桶': '🗑️', '锁': '🔒', '开锁': '🔓', '带笔锁': '🔏', '带钥匙锁': '🔐', '钥匙': '🔑', '老钥匙': '🗝️',
+  '锤子': '🔨', '斧头': '🪓', '镐': '⛏️', '锤镐': '⚒️', '锤扳': '🛠️', '匕首': '🗡️', '交叉剑': '⚔️', '回旋镖': '🪃',
+  '弓箭': '🏹', '盾牌': '🛡️', '木工锯': '🪚', '扳手': '🔧', '螺丝刀': '🪛', '螺母': '🔩', '齿轮': '⚙️', '夹': '🗜️',
+  '天平': '⚖️', '白杖': '🦯', '链接': '🔗', '链条': '⛓️', '钩': '🪝', '工具箱': '🧰', '磁铁': '🧲', '梯子': '🪜',
+  '蒸馏': '⚗️', '试管': '🧪', '培养皿': '🧫', 'DNA': '🧬', '显微镜': '🔬', '望远镜': '🔭', '卫星天线': '📡',
+  '注射器': '💉', '血滴': '🩸', '药丸': '💊', '创可贴': '🩹', '听诊器': '🩺', '门': '🚪', '电梯': '🛗', '镜子': '🪞',
+  '窗户': '🪟', '床': '🛏️', '沙发': '🛋️', '椅子': '🪑', '马桶': '🚽', '柱塞': '🪠', '淋浴': '🚿', '浴缸': '🛁',
+  '捕鼠器': '🪤', '剃刀': '🪒', '乳液': '🧴', '别针': '🧷', '扫帚': '🧹', '篮子': '🧺', '纸卷': '🧻', '桶': '🪣',
+  '肥皂': '🧼', '泡泡': '🫧', '牙刷': '🪥', '海绵': '🧽', '灭火器': '🧯', '购物车': '🛒', '烟': '🚬', '棺材': '⚰️',
+  '骨灰盒': '⚱️', '墓碑': '🪦', '摩艾': '🗿', '标语牌': '🪧', '身份证': '🪪', 'ATM': '🏧', '垃圾入桶': '🚮',
+  '饮用水': '🚰', '轮椅': '♿', '男厕': '🚹', '女厕': '🚺', '厕所': '🚻', '婴儿': '🚼', 'WC': '🚾', '护照': '🛂',
+  '海关': '🛃', '行李提取': '🛄', '行李寄存': '🛅', '警告': '⚠️', '学童过路': '🚸', '禁止': '⛔', '禁止进入': '🚫',
+  '禁止自行车': '🚳', '禁止吸烟': '🚭', '禁止乱扔': '🚯', '禁止行人': '🚷', '手机关': '📵', '未成年': '🔞',
+  '放射性': '☢️', '生物危害': '☣️', '上箭头': '⬆️', '右上': '↗️', '右': '➡️', '右下': '↘️', '下': '⬇️',
+  '左下': '↙️', '左': '⬅️', '左上': '↖️', '上下': '↕️', '左右': '↔️', '左弯': '↩️', '右弯': '↪️',
+  '顺时针': '🔃', '逆时针': '🔄', '返回': '🔙', 'END': '🔚', 'ON': '🔛', 'SOON': '🔜', 'TOP': '🔝',
+  '礼拜': '🛐', '原子': '⚛️', 'Om': '🕉️', '大卫之星': '✡️', '法轮': '☸️', '阴阳': '☯️', '拉丁十字': '✝️',
+  '东正十字': '☦️', '星月': '☪️', '和平': '☮️', '灯台': '🕎', '六芒星': '🔯', '白羊座': '♈', '金牛': '♉',
+  '双子': '♊', '巨蟹': '♋', '狮子': '♌', '处女': '♍', '天秤': '♎', '天蝎': '♏', '射手': '♐', '摩羯': '♑',
+  '水瓶': '♒', '双鱼': '♓', '蛇夫': '⛎', '随机': '🔀', '循环': '🔁', '单曲': '🔂', '播放': '▶️', '快进': '⏩',
+  '下一首': '⏭️', '播放暂停': '⏯️', '倒退': '◀️', '快退': '⏪', '上一首': '⏮️', '上三角': '🔼', '快上': '⏫',
+  '下三角': '🔽', '快下': '⏬', '暂停': '⏸️', '停止': '⏹️', '录音': '⏺️', '弹出': '⏏️', '影院': '🎦', '暗': '🔅',
+  '亮': '🔆', '信号': '📶', '振动': '📳', '关机': '📴', '乘': '✖️', '加': '➕', '减': '➖', '除': '➗', '等号': '🟰',
+  '问号': '❓', '白问': '❔', '白叹': '❕', '叹': '❗', '波浪': '〰️', '兑换': '💱', '美元符': '💲', '医疗': '⚕️',
+  '回收': '♻️', ' Fleur': '⚜️', '三叉戟': '🔱', '姓名牌': '📛', '新手': '🔰', '圆': '⭕', '勾': '✅', '框勾': '☑️',
+  '勾✔': '✔️', '叉': '❌', '框叉': '❎', '卷曲': '➰', '双卷': '➿', '波纹': '〽️', '八角': '✳️', '八辐': '✴️',
+  '火花❇': '❇️', '版权': '©️', '注册': '®️', '商标': '™️', '红圆': '🔴', '橙圆': '🟠', '黄圆': '🟡', '绿圆': '🟢',
+  '蓝圆': '🔵', '紫圆': '🟣', '棕圆': '🟤', '黑圆': '⚫', '白圆': '⚪', '红方': '🟥', '橙方': '🟧', '黄方': '🟨',
+  '绿方': '🟩', '蓝方': '🟦', '紫方': '🟪', '棕方': '🟫', '黑方': '⬛', '白方': '⬜', '中黑': '◼️', '中白': '◻️',
+  '黑中': '◾', '白中': '◽', '小黑': '▪️', '小白': '▫️', '大橙': '🔶', '大蓝': '🔷', '小橙': '🔸', '小蓝': '🔹',
+  '红三角': '🔺', '倒红': '🔻', '钻石': '💠', '单选': '🔘', '白方框': '🔳', '黑方框': '🔲',
+};
+function emojiHtml(html) {
+  return String(html).replace(/\[([^\[\]<>]{1,10})\]/g, (m, tok) => {
+    const g = WX_EMOJI[tok];
+    return g ? `<span class="wxemoji" title="${m}">${g}</span>` : m;
+  });
+}
+function msgText(text, q) { return linkify(emojiHtml(highlight(text, q))); }
+/* 消息里的网页地址可点击：桌面壳经 open_external 交系统浏览器，普通浏览器原生新窗。
+   尾部中文标点不进链接。 */
+function linkify(html) {
+  return String(html).replace(/https?:\/\/[^\s<>"']+/g, (u) => {
+    const clean = u.replace(/[。，；！？、）)\]】]+$/, '');
+    const tail = u.slice(clean.length);
+    return `<a class="msglink" href="${clean}" target="_blank" rel="noopener noreferrer">${clean}</a>${tail}`;
+  });
+}
 /** 品牌标记：对话气泡 + 关系节点，与桌面图标同一套几何 */
 function markSvg(px) {
   const s = px || 18;
   return `<svg width="${s}" height="${s}" viewBox="0 0 64 64" aria-hidden="true" style="display:block">
     <path d="M18 42 L18 53 L30 43 Z" fill="currentColor"/>
     <rect x="10" y="13" width="44" height="32" rx="11" fill="currentColor"/>
-    <path d="M32 31 L22 26 M32 31 L43 25" stroke="#17171A" stroke-width="2.6" stroke-linecap="round" fill="none"/>
-    <circle cx="22" cy="26" r="3.6" fill="#17171A"/><circle cx="43" cy="25" r="3.6" fill="#17171A"/>
-    <circle cx="32" cy="31" r="5.6" fill="#2F6BE4"/></svg>`;
+    <path d="M32 31 L22 26 M32 31 L43 25" style="stroke:var(--primary)" stroke-width="2.6" stroke-linecap="round" fill="none"/>
+    <circle cx="22" cy="26" r="3.6" style="fill:var(--primary)"/><circle cx="43" cy="25" r="3.6" style="fill:var(--primary)"/>
+    <circle cx="32" cy="31" r="5.6" style="fill:var(--brand)"/></svg>`;
 }
 
 function avatar(u, name, size, round) {
@@ -144,6 +268,24 @@ function bindDd(id, onChange) {
       const r = btn.getBoundingClientRect();
       menu.classList.toggle('up', window.innerHeight - r.bottom < 300);
     }
+  };
+  btn.onkeydown = (e) => {
+    if (e.key === 'Escape' && !menu.hidden) { e.stopPropagation(); closeAllDd(); btn.focus(); return; }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();
+    if (menu.hidden) btn.click();
+    const opts = [...menu.querySelectorAll('.dd-opt')];
+    if (!opts.length) return;
+    if (e.key === 'ArrowDown') opts[0].focus(); else opts[opts.length - 1].focus();
+  };
+  menu.onkeydown = (e) => {
+    const opts = [...menu.querySelectorAll('.dd-opt')];
+    const i = opts.indexOf(document.activeElement);
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeAllDd(); btn.focus(); }
+    else if (e.key === 'ArrowDown' && opts[i + 1]) { e.preventDefault(); opts[i + 1].focus(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); i > 0 ? opts[i - 1].focus() : btn.focus(); }
+    else if (e.key === 'Home' && opts[0]) { e.preventDefault(); opts[0].focus(); }
+    else if (e.key === 'End' && opts.length) { e.preventDefault(); opts[opts.length - 1].focus(); }
   };
   menu.querySelectorAll('.dd-opt').forEach(opt => opt.onclick = () => {
     const v = opt.dataset.v;
@@ -236,8 +378,8 @@ function viewLogin(msg) {
         <form id="f" style="display:flex;flex-direction:column;gap:14px">
           <div class="field">
             <label for="pw">密码</label>
-            <input class="input" id="pw" type="password" autocomplete="current-password" placeholder="本机密码" autofocus>
-            ${msg ? `<span class="hint" style="color:var(--destructive)">${esc(msg)}</span>` : ''}
+            <input class="input" id="pw" type="password" autocomplete="current-password" placeholder="本机密码"${msg ? ' aria-describedby="loginErr"' : ''} autofocus>
+            ${msg ? `<span class="hint" id="loginErr" role="alert" style="color:var(--destructive)">${esc(msg)}</span>` : ''}
           </div>
           <button class="btn btn-primary btn-lg" type="submit">${icon('ArrowRight', 16)} 登录</button>
         </form>
@@ -290,7 +432,7 @@ async function viewSetup() {
           <button class="btn btn-sm btn-ghost" id="backLogin">${icon('ArrowLeft', 14)} 返回登录</button>
         </div>
       </div>
-      <div class="page" style="margin:8px">
+      <main class="page" style="margin:8px">
         <div class="page-head">
           <div class="crumb">${icon('Database', 15)} 初始化 · 第 ${s + 1} / 4 步</div>
           <div class="sp"></div><span class="caption muted">全程本机，不上传</span>
@@ -300,7 +442,7 @@ async function viewSetup() {
           <button class="btn" id="prev" ${s === 0 ? 'disabled' : ''}>${icon('ArrowLeft', 15)} 上一步</button>
           <div class="sp"></div><div>${setupActs(s, st)}</div>
         </div>
-      </div>
+      </main>
     </div>`;
   $('#backLogin').onclick = () => { S.route = 'login'; render(); };
   $('#prev').onclick = () => { S.step = Math.max(0, S.step - 1); render(); };
@@ -437,6 +579,7 @@ async function pollJob() {
 }
 
 /* -------------------------------- 工作台 -------------------------------- */
+const isNarrow = () => window.matchMedia('(max-width: 820px)').matches;
 const SETTING_SECTIONS = [['service', '对外服务 MCP / CLI', 'Plug'], ['plugins', '插件', 'Plug'], ['auth', '鉴权与令牌', 'Lock'], ['models', '模型与 AI 后端', 'Sparkles'], ['audit', '日志审计', 'BookOpen'], ['update', '软件更新', 'Download'], ['auto', '自动回复', 'Send'], ['data', '数据与同步', 'Database'], ['look', '外观', 'Sun']];
 
 const TABS = [
@@ -449,30 +592,35 @@ const TABS = [
   { id: 'settings', name: '设置', icon: 'Settings' },
 ];
 
+const PANEL_TOGGLE_HTML = `<button class="btn btn-sm btn-icon btn-ghost collapse-btn" id="panelToggle" title="收起/展开侧栏 ⌘\\" aria-label="收起或展开侧栏">${icon('ChevronsUpDown', 15)}</button>`;
+
 async function viewApp() {
-  const tab = TABS.find(t => t.id === S.tab) || TABS[0];
+  const tab = TABS.find(t => t.id === S.tab) || (window.__wxPluginTabs || []).find(t => t.id === S.tab) || TABS[0];
+  if (isNarrow()) S.panelOff = true; /* 窄屏面板是浮层，默认收起 */
   root.innerHTML = `
     <div class="app ${S.panelOff ? 'panel-off' : ''} ${S.asideOff ? 'aside-off' : ''}" id="appShell">
       <nav class="rail" aria-label="主导航">
         <span class="mark">${markSvg(18)}</span>
-        ${TABS.map(t => `<button data-tab="${t.id}" class="${t.id === S.tab ? 'on' : ''}" title="${t.name}" aria-label="${t.name}">${icon(t.icon, 18)}</button>`).join('')}
-        ${(window.__wxPluginTabs || []).map(t => `<button data-tab="${t.id}" class="${t.id === S.tab ? 'on' : ''}" title="${t.name}" aria-label="${t.name}">${icon(t.icon, 18)}</button>`).join('')}
+        ${TABS.filter(t => t.id !== 'settings').map(t => `<button data-tab="${t.id}" class="${t.id === S.tab ? 'on' : ''}" title="${t.name}" aria-label="${t.name}">${icon(t.icon, 18)}</button>`).join('')}
         <span class="sp"></span>
+        ${(window.__wxPluginTabs || []).map(t => `<button data-tab="${t.id}" class="${t.id === S.tab ? 'on' : ''}" title="${t.name}" aria-label="${t.name}">${icon(t.icon, 18)}</button>`).join('')}
+        ${TABS.filter(t => t.id === 'settings').map(t => `<button data-tab="${t.id}" class="${t.id === S.tab ? 'on' : ''}" title="${t.name}" aria-label="${t.name}">${icon(t.icon, 18)}</button>`).join('')}
         <button id="themeBtn" title="切换主题" aria-label="切换主题">${icon(S.dark ? 'Sun' : 'Moon', 18)}</button>
         <button id="logoutBtn" title="退出登录" aria-label="退出登录">${icon('LogOut', 18)}</button>
       </nav>
       <div class="panel" id="panel"></div>
-      <div class="page">
+      <main class="page">
         <div class="page-head">
-          <button class="btn btn-sm btn-icon btn-ghost collapse-btn" id="panelToggle" title="收起/展开侧栏 ⌘\\" aria-label="收起或展开侧栏">${icon('ChevronsUpDown', 15)}</button>
+          ${S.panelOff ? PANEL_TOGGLE_HTML : ''}
           <div class="crumb">${icon(tab.icon, 15)} <span style="color:var(--foreground);font-weight:550">${tab.name}</span></div>
           <div class="sp"></div>
           <button class="btn btn-sm" id="redactBtn">${icon((S.cfg && S.cfg.redact !== 'off') ? 'EyeOff' : 'Eye', 14)} 脱敏：${{ off: '关', light: '轻', demo: '演示' }[(S.cfg && S.cfg.redact) || 'off']}</button>
           <span class="chip success" id="liveChip">${icon('Activity', 12)} 实时</span>
           <button class="btn btn-sm btn-icon" id="searchBtn" title="搜索 ⌘K" aria-label="搜索">${icon('Search', 15)}</button>
+          <div class="acct-sw" id="acctSw"></div>
         </div>
         <div class="page-body" id="pageBody"></div>
-      </div>
+      </main>
     </div>`;
   $$('.rail button[data-tab]').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; render(); });
   $('#themeBtn').onclick = toggleTheme;
@@ -485,14 +633,15 @@ async function viewApp() {
     render();
   };
   $('#searchBtn').onclick = openSearch;
-  $('#panelToggle').onclick = togglePanel;
+  const pt0 = $('#panelToggle'); if (pt0) pt0.onclick = togglePanel;
+  syncScrim();
   await renderTab();
 }
 
 async function renderTab() {
   const body = $('#pageBody'), panel = $('#panel');
   if (!body) return;
-  const t = TABS.find(x => x.id === S.tab) || TABS[0];
+  const t = TABS.find(x => x.id === S.tab) || (window.__wxPluginTabs || []).find(x => x.id === S.tab) || TABS[0];
   const crumb = document.querySelector('.page-head .crumb');
   if (crumb) {
     const sub = S.tab === 'settings' ? (SETTING_SECTIONS.find(x => x[0] === S.settingsSection) || [])[1]
@@ -500,6 +649,8 @@ async function renderTab() {
     crumb.innerHTML = `${icon(t.icon, 15)} <span style="color:var(--foreground);font-weight:550">${t.name}</span>`
       + (sub ? ` <span class="caption muted">· ${sub}</span>` : '');
   }
+  const acctEl = document.getElementById('acctSw');
+  if (acctEl && typeof window.__wxAcctMount === 'function') window.__wxAcctMount(acctEl);
   if (S.gctl && !(S.tab === 'graph' && S.graphView === 'graph')) {
     const full = $('#gw');
     if (full && full.classList.contains('gfull')) { full.classList.remove('gfull'); document.body.classList.remove('gfull-on'); S.gFullHome = null; }
@@ -523,6 +674,13 @@ async function renderTab() {
     body.innerHTML = `<div class="content">${stateBlock({ err: true, title: '这一页没加载出来', desc: e.message, actions: [{ id: 'retry', label: '重试', primary: true }] })}</div>`;
     bindActs({ retry: () => renderTab() }, body);
   }
+  /* 收起控件统一放在侧栏标题右侧；侧栏收起时回落到页头保证能再展开 */
+  if (!S.panelOff) {
+    const pt = panel.querySelector('.panel-title');
+    if (pt) { if (!pt.querySelector('#panelToggle')) pt.insertAdjacentHTML('beforeend', PANEL_TOGGLE_HTML); }
+    else if (!document.getElementById('panelToggle')) document.querySelector('.page-head').insertAdjacentHTML('afterbegin', PANEL_TOGGLE_HTML);
+  }
+  const tg = document.getElementById('panelToggle'); if (tg) tg.onclick = togglePanel;
 }
 
 /* --------------------------------- 概览 --------------------------------- */
@@ -551,16 +709,7 @@ async function tabOverview(panel, body) {
       <button class="btn btn-sm" data-goto="${esc(w.chat)}">去回复</button>
     </div>`;
 
-  panel.innerHTML = `
-    <div class="panel-head"><div class="panel-title"><span class="title-sm">最近会话</span><span class="caption muted">${(snap.chats || []).length}</span></div>
-      ${searchHtml('ovq', '', '搜索会话', { sm: true })}</div>
-    <div class="panel-body" id="ovList">${(snap.chats || []).slice(0, 40).map(chatRow).join('')}</div>`;
-  bindChatRows(panel);
-  bindSearch('ovq', (v) => {
-    const list = (snap.chats || []).filter(c => !v || (c.name || '').includes(v)).slice(0, 40);
-    $('#ovList').innerHTML = list.map(chatRow).join('') || '<div class="state" style="padding:24px"><b>没有匹配</b></div>';
-    bindChatRows($('#ovList'));
-  });
+  await chatListPanel(panel, { title: '最近会话', limit: 40 });
 
   body.innerHTML = `<div class="content">
     ${S.cfg && S.cfg.redact !== 'off' ? '<div class="banner">脱敏已开启：页面与导出均为脱敏数据；此模式下禁止自动发送与填充。</div>' : ''}
@@ -640,7 +789,14 @@ async function tabOverview(panel, body) {
     </div>
   </div>`;
   bindActs({ goNeed: () => { S.tab = 'need'; render(); } }, body);
-  $$('[data-goto]', body).forEach(b => b.onclick = () => { S.chat = b.dataset.goto; S.tab = 'chats'; render(); });
+  $$('[data-goto]', body).forEach(b => {
+    const go = () => { S.chat = b.dataset.goto; S.tab = 'chats'; render(); };
+    b.onclick = go;
+    if (b.tagName !== 'BUTTON') {
+      b.tabIndex = 0; b.setAttribute('role', 'button');
+      b.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } };
+    }
+  });
 }
 
 /* -------------------------------- 需要我 -------------------------------- */
@@ -662,9 +818,24 @@ async function tabNeed(panel, body) {
         ${icon(c ? 'Tag' : 'Inbox', 15)} ${c || '全部'}<span class="sp"></span><span class="caption muted">${count(c)}</span></button>`).join('')}
       <div class="navgroup">识别口径</div>
       <div class="caption muted" style="padding:0 8px">群里只认 @我；单聊认提问、请求、待确认、催办。紧急度看措辞与等待时长，超过 48 小时升高。</div>
+      <div class="navgroup">跟进时限</div>
+      <div class="caption muted" style="padding:0 8px">超过时限仍无响应，默认不再跟进、不进队列。</div>
+      <div style="display:flex;gap:6px;padding:6px 8px;align-items:center">
+        <input class="input" id="needWait" type="number" min="1" max="2160" value="${(S.cfg && S.cfg.need && S.cfg.need.maxWaitHours) || 120}" style="width:72px;height:26px">
+        <span class="caption muted">小时</span><span class="sp"></span>
+        <button class="btn btn-sm" id="needWaitSave">保存</button>
+      </div>
     </div>`;
   $('#nstat').onclick = (e) => { const b = e.target.closest('button'); if (b) { S.needStatus = b.dataset.v; renderTab(); } };
   $$('[data-nc]', panel).forEach(b => b.onclick = () => { S.needCat = b.dataset.nc; renderTab(); });
+  $('#needWaitSave').onclick = async () => {
+    const h = Number($('#needWait').value);
+    if (!h || h < 1) return toast('时限至少 1 小时');
+    S.cfg = (await api('/api/config', { method: 'POST', body: JSON.stringify({ need: { maxWaitHours: h } }) })).config;
+    await api('/api/sync', { method: 'POST' });
+    toast('已保存：超过 ' + S.cfg.need.maxWaitHours + ' 小时未响应不再跟进');
+    renderTab();
+  };
 
   const canFill = S.cfg && S.cfg.redact === 'off';
   body.innerHTML = `<div class="content narrow">
@@ -685,7 +856,7 @@ async function tabNeed(panel, body) {
             </div>
           </div>
           <div class="need-body">
-            ${i.draft ? `<div class="card" style="padding:10px 12px;background:var(--surface-hover);border-left:3px solid var(--brand);border-radius:0 var(--radius-lg) var(--radius-lg) 0;white-space:pre-wrap">${esc(i.draft)}</div>`
+            ${i.draft ? `<div class="card" style="padding:10px 12px;background:var(--surface-hover);border:1px solid color-mix(in oklab, var(--brand) 26%, transparent);border-radius:var(--radius-lg);white-space:pre-wrap">${esc(i.draft)}</div>`
               : '<div class="caption muted">没有命中可用证据，不出草稿。可以点「去回复」自己写。</div>'}
             ${(i.evidence || []).length ? `<div class="caption muted" style="margin-top:8px">依据 ${i.evidence.length} 条历史原文 · ${esc({ strong: '证据充分', weak: '证据偏弱', none: '未命中' }[i.confidence])}</div>` : ''}
           </div>
@@ -746,14 +917,14 @@ async function openTaxonomy(tab) {
   const tags = d.tags || [];
   openDrawer(`
     <button class="btn btn-sm btn-ghost close">关闭</button>
-    <h4 style="margin:0 0 4px">分类与标签</h4>
+    <h3 style="margin:0 0 4px">分类与标签</h3>
     <div class="sub">分类回答「这是什么关系」，标签是你自己的口径。AI 先判，人工可覆盖；填了匹配词的人工分类也会参与自动判定。</div>
     <div class="seg" id="taxTab" style="margin:12px 0">
       <button data-v="cat" class="${isCat ? 'on' : ''}">群分类 ${cats.length}</button>
       <button data-v="tag" class="${isCat ? '' : 'on'}">标签 ${tags.length}</button>
     </div>
     ${isCat ? `
-      <div class="card" style="overflow:hidden;margin-bottom:14px">
+      <div class="card" style="overflow-x:auto;margin-bottom:14px">
         <table class="table"><thead><tr><th>分类</th><th>会话</th><th>人工</th><th>匹配词（参与 AI 判定）</th><th></th></tr></thead>
         <tbody>${cats.map(c => `<tr>
           <td><span class="chip ${c.builtin ? '' : 'brand'}">${esc(c.name)}</span>${c.builtin ? '' : ' <span class="caption faint">自定义</span>'}</td>
@@ -774,7 +945,7 @@ async function openTaxonomy(tab) {
         </div>
         <div class="caption faint" style="margin-top:6px">内置分类不能删，但可以改匹配词或改名；删除自定义分类时会问你要不要迁到别的分类。</div>
       </div>` : `
-      <div class="card" style="overflow:hidden;margin-bottom:14px">
+      <div class="card" style="overflow-x:auto;margin-bottom:14px">
         <table class="table"><thead><tr><th>标签</th><th>会话</th><th>联系人</th><th>颜色</th><th>备注</th><th></th></tr></thead>
         <tbody>${tags.map(t => `<tr>
           <td><span class="chip ${esc(t.color)}">${esc(t.tag)}</span></td>
@@ -856,18 +1027,15 @@ function cssId(s) { return String(s).replace(/[^A-Za-z0-9_-]/g, '_'); }
 function cssQ(s) { return String(s).replace(/["\\]/g, '\\$&'); }
 
 /* --------------------------------- 会话 --------------------------------- */
-async function tabChats(panel, body) {
+/** 共享会话列表面板：概览「最近会话」与会话页同一组件同一行为（搜索/筛选/角标/选中/跳转）。 */
+async function chatListPanel(panel, { title, limit, foot } = {}) {
   const qs = new URLSearchParams({ q: S.chatQuery, cat: S.chatCat, type: S.chatType, tag: S.chatTag, status: S.chatStatus, channel: S.chatChannel });
   const data = await api('/api/chats?' + qs);
-  const list = data.chats || [];
-  if (!S.taxonomy) S.taxonomy = await api('/api/taxonomy');
-  if (!S.chat && list.length) S.chat = list[0].username;
-  const detail = S.chat ? await api('/api/chat?username=' + encodeURIComponent(S.chat) + '&limit=200&q=' + encodeURIComponent(S.msgQuery)) : { chat: null, msgs: [] };
-  S.detail = detail;
-
+  const all = data.chats || [];
+  const list = limit ? all.slice(0, limit) : all;
   panel.innerHTML = `
     <div class="panel-head">
-      <div class="panel-title"><span class="title-sm">会话</span><span class="caption muted">${data.total}</span></div>
+      <div class="panel-title"><span class="title-sm">${esc(title)}</span><span class="caption muted">${data.total}</span></div>
       ${searchHtml('cq', S.chatQuery, '搜索会话', { sm: true })}
       <div class="filterbar">
         ${ddHtml('cchan', [{ v: '', label: '全部渠道' }].concat((data.channelList || []).map(c => ({ v: c.id, label: c.label, n: (data.channels || {})[c.id] || 0 }))), S.chatChannel, { sm: true, style: 'flex:1' })}
@@ -880,7 +1048,7 @@ async function tabChats(panel, body) {
       </div>
     </div>
     <div class="panel-body">${list.map(chatRow).join('') || '<div class="state" style="padding:28px 12px"><b>没有匹配的会话</b><p>换个词或清掉筛选。</p><div class="acts"><button class="btn btn-sm" data-act="clear">清除筛选</button></div></div>'}</div>
-    <div class="panel-foot" id="selFoot"></div>`;
+    ${foot ? '<div class="panel-foot" id="selFoot"></div>' : ''}`;
   bindChatRows(panel);
   bindActs({
     clear: () => { S.chatQuery = S.chatCat = S.chatType = S.chatTag = S.chatStatus = S.chatChannel = ''; renderTab(); },
@@ -891,6 +1059,15 @@ async function tabChats(panel, body) {
   bindDd('ccat', (v) => { S.chatCat = v; renderTab(); });
   bindDd('ctag', (v) => { S.chatTag = v; renderTab(); });
   bindDd('cstatus', (v) => { S.chatStatus = v; renderTab(); });
+  return { data, list };
+}
+
+async function tabChats(panel, body) {
+  const { list } = await chatListPanel(panel, { title: '会话', foot: true });
+  if (!S.taxonomy) S.taxonomy = await api('/api/taxonomy');
+  if (!S.chat && list.length) S.chat = list[0].username;
+  const detail = S.chat ? await api('/api/chat?username=' + encodeURIComponent(S.chat) + '&limit=200&q=' + encodeURIComponent(S.msgQuery)) : { chat: null, msgs: [] };
+  S.detail = detail;
   paintSelFoot();
 
   if (!detail.chat) {
@@ -909,6 +1086,11 @@ async function tabChats(panel, body) {
         <button class="btn btn-sm btn-icon btn-ghost" data-act="aside" title="收起/展开右栏 ⌘⌥\\" aria-label="收起或展开右栏">${icon('ChevronsUpDown', 14)}</button>
       </div>
       <div class="thread" id="thread"></div>
+      <div class="composer">
+        <input class="input" id="replyInput" placeholder="回复 ${esc(c.name)}…（Enter 发送）" aria-label="回复内容">
+        <button class="btn btn-primary" id="replySend">${icon('Send', 14)} 发送</button>
+      </div>
+      <div class="caption muted" id="replyStatus" style="padding:0 20px 10px"></div>
     </div>
     <div class="aside">
       <div style="display:flex;gap:10px;align-items:center;margin-bottom:14px">
@@ -935,6 +1117,29 @@ async function tabChats(panel, body) {
       <div class="caption muted" style="margin-bottom:8px">回复建议</div>
       <div id="sugBox"><button class="btn btn-sm" data-act="suggest" style="width:100%">${icon('Sparkles', 14)} 生成建议</button></div>
     </div>`;
+  const doSend = async () => {
+    const inp = $('#replyInput');
+    const text = inp.value.trim();
+    if (!text) return;
+    const st = $('#replyStatus');
+    st.textContent = '发送中…';
+    $('#replySend').disabled = true;
+    try {
+      const en = await api('/api/send', { method: 'POST', body: JSON.stringify({ chat: c.username, text, source: 'composer', raw: true, expectTs: c.last_ts }) });
+      const r = await api('/api/send/confirm', { method: 'POST', body: JSON.stringify({ id: en.item.id }) });
+      if (r.ok) {
+        inp.value = '';
+        st.textContent = r.dryRun ? '干跑：已记录，未真发' : '已发送';
+        toast(r.dryRun ? '干跑：已记录未真发' : '已发送');
+        setTimeout(() => renderTab(), 1500);
+      } else {
+        st.textContent = '未发送：' + (r.reason || '未知原因');
+      }
+    } catch (e) { st.textContent = '未发送：' + e.message; }
+    $('#replySend').disabled = false;
+  };
+  $('#replySend').onclick = doSend;
+  $('#replyInput').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); doSend(); } };
   bindActs({
     clearMq: () => { S.msgQuery = ''; renderTab(); },
     aside: () => toggleAside(),
@@ -988,13 +1193,13 @@ function paintThread(keepScroll) {
     last = k;
     const me = selfName && m.senderName === selfName;
     if (m.kind === 'system' || m.kind === 'system_name' || !m.sender) {
-      return sep + `<div class="sysmsg">${highlight(m.text, S.msgQuery)} <span class="mono faint">${fmtTime(m.ts)}</span></div>`;
+      return sep + `<div class="sysmsg">${msgText(m.text, S.msgQuery)} <span class="mono faint">${fmtTime(m.ts)}</span></div>`;
     }
-    const media = ['image', 'video', 'voice', 'app', 'file'].includes(m.kind)
-      ? `<div class="mmedia" data-mchat="${esc(S.chat)}" data-mts="${m.ts}"><span class="caption muted">加载附件…</span></div>` : '';
+    const media = ['image', 'video', 'voice', 'app', 'link', 'file'].includes(m.kind)
+      ? `<div class="mmedia" data-mchat="${esc(S.chat)}" data-mts="${m.ts}" data-mkind="${esc(m.kind)}"><span class="caption muted">加载附件…</span></div>` : '';
     return sep + `<div class="msg ${me ? 'me' : ''}">
       ${avatar(m.sender, m.senderName, 28, true)}
-      <div class="bub"><span class="t">${m.senderName ? esc(m.senderName) + ' · ' : ''}${fmtTime(m.ts)}</span>${highlight(m.text, S.msgQuery)}${m.mention ? ' <span class="chip warning">@我</span>' : ''}${media}</div>
+      <div class="bub"><span class="t">${m.senderName ? esc(m.senderName) + ' · ' : ''}${fmtTime(m.ts)}</span>${msgText(m.text, S.msgQuery)}${m.mention ? ' <span class="chip warning">@我</span>' : ''}${media}</div>
     </div>`;
   }).join('');
   box.innerHTML = (d.hasMore ? '<div class="loadmore"><button class="btn btn-sm" id="loadOlder">加载更早的消息</button></div>' : '') +
@@ -1012,26 +1217,44 @@ function paintThread(keepScroll) {
 
 async function loadMedia(scope) {
   const nodes = $$('.mmedia', scope).slice(0, 24);
-  for (const el of nodes) {
-    if (el.dataset.done) continue;
+  await Promise.all(nodes.map(async (el) => {
+    if (el.dataset.done) return;
     el.dataset.done = '1';
     const chat = el.dataset.mchat, ts = el.dataset.mts;
     const src = `/api/media/file?chat=${encodeURIComponent(chat)}&ts=${ts}`;
+    const dl = (name, label) => `<a class="btn btn-sm" href="${src}" download="${esc(name)}">${icon('Download', 13)} ${label}</a>`;
     try {
       const info = await api(`/api/media?chat=${encodeURIComponent(chat)}&ts=${ts}`);
       if (info.status === 'ready' && info.kind === 'video') {
-        el.innerHTML = `<video class="mvideo" controls preload="metadata" ${info.thumb ? `poster="${src}&thumb=1"` : ''} src="${src}"></video>`;
+        el.innerHTML = `<video class="mvideo" controls preload="metadata" ${info.thumb ? `poster="${src}&thumb=1"` : ''} src="${src}"></video>
+          <div class="mtools">${dl('chat-video-' + ts + '.mp4', '下载视频')}</div>`;
       } else if (info.status === 'ready' && info.kind === 'image') {
-        el.innerHTML = `<img class="mimg" src="${src}" alt="图片" loading="lazy">`;
+        const ext = info.mime === 'image/png' ? 'png' : 'jpg';
+        el.innerHTML = `<img class="mimg" src="${src}" alt="聊天图片" loading="lazy">
+          <div class="mtools">${dl('chat-image-' + ts + '.' + ext, '下载图片')}</div>`;
       } else if (info.status === 'thumb_only') {
-        el.innerHTML = `<img class="mimg" src="${src}&thumb=1" alt="视频封面" loading="lazy"><div class="caption muted">${esc(info.reason)}</div>`;
+        el.innerHTML = `<img class="mimg" src="${src}&thumb=1" alt="视频封面" loading="lazy"><div class="caption muted">${esc(info.reason)}</div>
+          <div class="mtools">${dl('chat-thumb-' + ts + '.jpg', '下载封面')}</div>`;
       } else if (info.status === 'ready' && info.kind === 'file') {
         el.innerHTML = `<a class="btn btn-sm" href="${src}" download="${esc(info.name || 'file')}">${icon('Download', 13)} ${esc(info.title || info.name || '下载文件')}</a>`;
+      } else if (el.dataset.mkind === 'link' || el.dataset.mkind === 'app') {
+        const lk = await api(`/api/msglink?chat=${encodeURIComponent(chat)}&ts=${ts}`);
+        if (lk.url && /^https?:\/\//.test(lk.url)) {
+          el.innerHTML = `<a class="btn btn-sm" href="${esc(lk.url)}" target="_blank" rel="noopener noreferrer">${icon('ExternalLink', 13)} 打开网页</a>
+            <span class="caption muted">${esc(lk.title || lk.url)}</span>`;
+        } else {
+          el.innerHTML = `<span class="chip">${esc(info.kind)}</span> <span class="caption muted">${esc(info.reason || '卡片无网页地址')}</span>`;
+        }
       } else {
-        el.innerHTML = `<span class="chip">${esc(info.kind)}</span> <span class="caption muted">${esc(info.reason || '不可预览')}</span>`;
+        const jump = (info.kind === 'image' || info.kind === 'video')
+          ? ` <button class="btn btn-sm" data-mgoto="${esc(chat)}">${icon('MessageSquare', 12)} 去会话查看</button>` : '';
+        el.innerHTML = `<span class="chip">${esc(info.kind)}</span> <span class="caption muted">${esc(info.reason || '不可预览')}</span>${jump}`;
       }
     } catch (e) { el.innerHTML = '<span class="caption muted">附件读取失败</span>'; }
-  }
+  }));
+  $$('[data-mgoto]', scope).forEach(b => b.onclick = () => {
+    S.chat = b.dataset.mgoto; S.tab = 'chats'; S.msgQuery = ''; render();
+  });
 }
 
 function paintSelFoot() {
@@ -1064,13 +1287,37 @@ function paintSelFoot() {
 }
 
 /* -------------------------------- 管理抽屉 -------------------------------- */
-function closeDrawer() { $('#drawer').hidden = true; $('#scrim').hidden = true; $('#drawer').innerHTML = ''; }
+function syncScrim() {
+  const panelOpen = isNarrow() && !S.panelOff;
+  const drawerOpen = !$('#drawer').hidden;
+  $('#scrim').hidden = !(panelOpen || drawerOpen);
+}
+function closeDrawer() {
+  const d = $('#drawer');
+  d.hidden = true; d.innerHTML = '';
+  if (d._prev && document.contains(d._prev)) { d._prev.focus(); d._prev = null; }
+  syncScrim();
+}
 function openDrawer(html) {
   const d = $('#drawer');
+  const ae = document.activeElement;
+  d._prev = ae && ae !== document.body && document.contains(ae) ? ae : null;
   d.innerHTML = html; d.hidden = false; $('#scrim').hidden = false;
   d.querySelector('.close').onclick = closeDrawer;
+  const first = d.querySelector('input, textarea, select, .close');
+  if (first) first.focus();
+  d.onkeydown = (e) => {
+    if (e.key === 'Escape') { e.stopPropagation(); closeDrawer(); return; }
+    if (e.key !== 'Tab') return;
+    const items = $$('button:not([disabled]), input:not([disabled]), select, textarea, a[href]', d)
+      .filter(el => el.offsetParent !== null);
+    if (!items.length) return;
+    const f = items[0], last = items[items.length - 1];
+    if (e.shiftKey && document.activeElement === f) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); f.focus(); }
+  };
 }
-$('#scrim').onclick = closeDrawer;
+$('#scrim').onclick = () => { closeDrawer(); if (isNarrow() && !S.panelOff) togglePanel(); };
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
 
 async function openChatDrawer(u) {
@@ -1079,10 +1326,17 @@ async function openChatDrawer(u) {
   const tags = JSON.parse(c.tags || '[]');
   openDrawer(`
     <button class="btn btn-sm btn-ghost close">关闭</button>
-    <div style="display:flex;gap:10px;align-items:center;margin-bottom:4px">${avatar(u, c.name, 40, !c.is_group)}<h4 style="margin:0">${esc(c.name)}</h4></div>
+    <div style="display:flex;gap:10px;align-items:center;margin-bottom:4px">${avatar(u, c.name, 40, !c.is_group)}<h3 style="margin:0">${esc(c.name)}</h3></div>
     <div class="sub">${esc(u)} · ${(c.msg_count || 0).toLocaleString()} 条 · 成员 ${c.members}</div>
+    <div class="field"><label>名称</label>
+      <div style="display:flex;gap:6px;align-items:center">
+        <input class="input" id="mname" value="${esc(c.name)}" style="flex:1">
+        <button class="btn btn-sm" id="msug">AI 建议</button>
+      </div>
+      ${/@chatroom$/.test(u) && c.name === u ? '<div class="caption muted" style="margin-top:4px">迁移只带消息不带群名：可手动填写，或让 AI 读群消息起候选名。</div>' : ''}
+      <div class="caption muted" id="msugwhy" style="margin-top:4px"></div></div>
     <div class="field"><label>标签</label>
-      <div class="tagbox" id="tb">${tags.map((t, i) => `<span class="chip">${esc(t)}<button data-i="${i}" aria-label="移除">×</button></span>`).join('')}
+      <div class="tagbox" id="tb">${tags.map((t, i) => `<span class="chip">${esc(t)}<button data-i="${i}" aria-label="移除标签">×</button></span>`).join('')}
         <input id="tn" placeholder="新标签"><button class="btn btn-sm" id="ta">＋</button></div></div>
     <div class="field"><label>分类</label>
       ${ddHtml('mcat', [{ v: '', label: '跟随自动（' + (c.auto_category || c.category || '—') + '）' }]
@@ -1098,7 +1352,7 @@ async function openChatDrawer(u) {
   let cur = tags.slice(), status = c.status || 'active';
   const paint = () => {
     $$('#tb .chip').forEach(n => n.remove());
-    cur.forEach((t, i) => $('#tb').insertAdjacentHTML('afterbegin', `<span class="chip">${esc(t)}<button data-i="${i}">×</button></span>`));
+    cur.forEach((t, i) => $('#tb').insertAdjacentHTML('afterbegin', `<span class="chip">${esc(t)}<button data-i="${i}" aria-label="移除标签">×</button></span>`));
     $$('#tb .chip button').forEach(b => b.onclick = () => { cur.splice(Number(b.dataset.i), 1); paint(); });
   };
   paint();
@@ -1106,10 +1360,23 @@ async function openChatDrawer(u) {
   $('#ta').onclick = add;
   $('#tn').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
   $('#mst').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; status = b.dataset.v; $$('#mst button').forEach(x => x.classList.toggle('on', x === b)); };
+  $('#msug').onclick = async () => {
+    const why = $('#msugwhy');
+    why.textContent = 'AI 读群消息中…';
+    $('#msug').disabled = true;
+    try {
+      const r = await api('/api/chat/rename-suggest', { method: 'POST', body: JSON.stringify({ chat: u }) });
+      if (r.error) { why.textContent = r.error; return; }
+      $('#mname').value = r.name || '';
+      why.textContent = r.reason ? '依据：' + r.reason : '';
+    } catch (e) { why.textContent = e.message; }
+    finally { $('#msug').disabled = false; }
+  };
   $('#msave').onclick = async () => {
     await api('/api/manage/chat', { method: 'POST', body: JSON.stringify({ username: u, patch: {
       tags: cur, status, category: $('#mcat').dataset.value, org: $('#morg').value.trim(),
       project: $('#mproj').value.trim(), note: $('#mnote').value.trim(),
+      name: $('#mname').value.trim() === c.name ? undefined : $('#mname').value.trim(),
     } }) });
     toast('已保存'); closeDrawer(); renderTab();
   };
@@ -1168,10 +1435,10 @@ async function tabContacts(panel, body) {
         <button class="btn btn-sm" id="ctexport">${icon('Download', 14)} 导出</button>
       </div>
       <div id="ctSel"></div>
-      <div class="card" style="overflow:hidden">
+      <div class="card" style="overflow-x:auto">
         <table class="table">
           <thead><tr><th style="width:32px"><input type="checkbox" id="ctAll" aria-label="全选"></th><th>姓名</th><th>关系</th><th>机构</th><th>标签</th><th style="text-align:right">消息</th><th>最后互动</th><th>备注</th></tr></thead>
-          <tbody>${list.map(c => `<tr data-u="${esc(c.username)}" style="cursor:pointer">
+          <tbody>${list.map(c => `<tr data-u="${esc(c.username)}" tabindex="0" style="cursor:pointer">
             <td><input type="checkbox" data-cs="${esc(c.username)}" ${S.ctSel.has(c.username) ? 'checked' : ''} aria-label="选择"></td>
             <td><div style="display:flex;gap:8px;align-items:center">${avatar(c.username, c.name, 28, true)}
               <div style="min-width:0"><div style="font-weight:550">${esc(c.name)}</div><div class="caption muted mono">${esc(c.alias || c.nick || c.username)}</div></div></div></td>
@@ -1196,13 +1463,20 @@ async function tabContacts(panel, body) {
   if (pv) pv.onclick = () => { S.ctOffset = Math.max(0, S.ctOffset - PAGE); renderTab(); };
   if (nx) nx.onclick = () => { S.ctOffset += PAGE; renderTab(); };
   $('#ctAll').onchange = (e) => { if (e.target.checked) list.forEach(c => S.ctSel.add(c.username)); else S.ctSel.clear(); renderTab(); };
-  $$('tbody tr[data-u]', body).forEach(tr => tr.onclick = (e) => {
-    if (e.target.matches('input[type=checkbox]')) {
-      const u = e.target.dataset.cs;
-      if (e.target.checked) S.ctSel.add(u); else S.ctSel.delete(u);
-      paintCtSel(); e.stopPropagation(); return;
-    }
-    openContactDrawer(list.find(c => c.username === tr.dataset.u));
+  $$('tbody tr[data-u]', body).forEach(tr => {
+    const openRow = () => openContactDrawer(list.find(c => c.username === tr.dataset.u));
+    tr.onclick = (e) => {
+      if (e.target.matches('input[type=checkbox]')) {
+        const u = e.target.dataset.cs;
+        if (e.target.checked) S.ctSel.add(u); else S.ctSel.delete(u);
+        paintCtSel(); e.stopPropagation(); return;
+      }
+      openRow();
+    };
+    tr.onkeydown = (e) => {
+      if (e.target.matches('input[type=checkbox]')) return;
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openRow(); }
+    };
   });
   paintCtSel();
 
@@ -1231,10 +1505,10 @@ function openContactDrawer(c) {
   const RELS = ['', '客户', '同事', '家人', '群友', '服务号', '其他'];
   openDrawer(`
     <button class="btn btn-sm btn-ghost close">关闭</button>
-    <div style="display:flex;gap:10px;align-items:center;margin-bottom:4px">${avatar(c.username, c.name, 40, true)}<h4 style="margin:0">${esc(c.name)}</h4></div>
+    <div style="display:flex;gap:10px;align-items:center;margin-bottom:4px">${avatar(c.username, c.name, 40, true)}<h3 style="margin:0">${esc(c.name)}</h3></div>
     <div class="sub">${esc(c.username)}${c.alias ? ' · ' + esc(c.alias) : ''} · ${(c.msgs || 0).toLocaleString()} 条</div>
     <div id="relBox" class="card" style="padding:10px 12px;margin-bottom:14px;background:var(--surface-hover)"><span class="caption muted">关系分析加载中…</span></div>
-    <div class="field"><label>标签</label><div class="tagbox" id="tb">${(c.tags || []).map((t, i) => `<span class="chip">${esc(t)}<button data-i="${i}">×</button></span>`).join('')}
+    <div class="field"><label>标签</label><div class="tagbox" id="tb">${(c.tags || []).map((t, i) => `<span class="chip">${esc(t)}<button data-i="${i}" aria-label="移除标签">×</button></span>`).join('')}
       <input id="tn" placeholder="新标签"><button class="btn btn-sm" id="ta">＋</button></div></div>
     <div class="field"><label>关系</label>${ddHtml('mrel', RELS.map(r => ({ v: r, label: r || '跟随自动' })), c.relation || '', { style: 'width:100%' })}</div>
     <div class="field"><label>机构</label><input class="input" id="morg" value="${esc(c.org || '')}"></div>
@@ -1244,7 +1518,7 @@ function openContactDrawer(c) {
   let cur = (c.tags || []).slice();
   const paint = () => {
     $$('#tb .chip').forEach(n => n.remove());
-    cur.forEach((t, i) => $('#tb').insertAdjacentHTML('afterbegin', `<span class="chip">${esc(t)}<button data-i="${i}">×</button></span>`));
+    cur.forEach((t, i) => $('#tb').insertAdjacentHTML('afterbegin', `<span class="chip">${esc(t)}<button data-i="${i}" aria-label="移除标签">×</button></span>`));
     $$('#tb .chip button').forEach(b => b.onclick = () => { cur.splice(Number(b.dataset.i), 1); paint(); });
   };
   paint();
@@ -1333,7 +1607,7 @@ async function tabReplies(panel, body) {
               <div class="caption muted" style="margin-top:4px">${STAT[i.status] || i.status}</div></div>
           </div>
           <div style="padding:14px 16px">
-            ${i.draft ? `<div class="card" style="padding:10px 12px;background:var(--surface-hover);border-left:3px solid var(--brand);border-radius:0 var(--radius-lg) var(--radius-lg) 0;white-space:pre-wrap">${esc(i.draft)}</div>`
+            ${i.draft ? `<div class="card" style="padding:10px 12px;background:var(--surface-hover);border:1px solid color-mix(in oklab, var(--brand) 26%, transparent);border-radius:var(--radius-lg);white-space:pre-wrap">${esc(i.draft)}</div>`
               : '<div class="caption muted">没有命中可用证据，不出草稿，留给人判断。</div>'}
             ${(i.evidence || []).length ? `<div class="evbox" style="margin-top:12px"><div class="caption muted" style="margin-bottom:6px">命中原文 ${i.evidence.length} 条</div>
               ${i.evidence.map((e, k) => `<div class="caption evline ${k >= 2 ? 'ev-hidden' : ''}" style="padding:6px 0 6px 10px;border-left:2px solid var(--surface-border);margin-bottom:4px">
@@ -1417,7 +1691,7 @@ async function openRelationDrawer(kind, key) {
        ['活跃天数', r.activeDays], ['最后互动', rel(r.last)]];
   openDrawer(`
     <button class="btn btn-sm btn-ghost close">关闭</button>
-    <div style="display:flex;gap:10px;align-items:center;margin-bottom:4px">${avatar(key, r.name, 40, kind === 'person')}<h4 style="margin:0">${esc(r.name)}</h4></div>
+    <div style="display:flex;gap:10px;align-items:center;margin-bottom:4px">${avatar(key, r.name, 40, kind === 'person')}<h3 style="margin:0">${esc(r.name)}</h3></div>
     <div class="sub">${kind === 'group' ? '群' : '联系人'} · 自动强度 ${r.score} / 100 · ${esc(r.band)}</div>
     <div class="card" style="padding:4px 14px;margin-bottom:16px">
       ${rows.map(([k, v]) => `<div class="checkline" style="padding:7px 0"><span class="caption muted">${esc(k)}</span><span class="sp"></span><span class="caption mono">${esc(String(v))}</span></div>`).join('')}
@@ -1443,9 +1717,23 @@ async function openRelationDrawer(kind, key) {
 
 /* --------------------------------- 本体 --------------------------------- */
 
+function loadScript(src) {
+  return new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = src; s.onload = res; s.onerror = () => rej(new Error('脚本加载失败：' + src));
+    document.head.appendChild(s);
+  });
+}
+/** G6 1.3MB 只在首次进本体页时加载，其余页签省掉解析成本 */
+async function ensureGraphLibs() {
+  if (!window.G6) await loadScript('/vendor/g6.min.js');
+  if (!window.WXGraph) await loadScript('/graph.js');
+}
+
 async function tabGraph(panel, body) {
   if (S.graphView === 'relations') return tabRelations(panel, body);
   if (S.graphView === 'persona') return tabPersona(panel, body);
+  await ensureGraphLibs();
   if (!window.WXGraph) throw new Error('图谱模块未加载（web/graph.js）');
   if (!S.g) S.g = WXGraph.defaultState();
   const g = S.g;
@@ -1590,7 +1878,7 @@ async function tabGraph(panel, body) {
       const wrap = $('#gw');
       const on = !wrap.classList.contains('gfull');
       if (on) {
-        // 祖先有 backdrop-filter，fixed 会被困在它的包含块里，全屏时挂到 body 下
+        // 全屏时把画布挂到 body 下，避免受父级裁剪/变换影响
         S.gFullHome = { parent: wrap.parentNode, next: wrap.nextSibling };
         document.body.appendChild(wrap);
       } else if (S.gFullHome) {
@@ -1673,7 +1961,7 @@ function openGraphNode(id) {
     <button class="btn btn-sm btn-ghost close">关闭</button>
     <div style="display:flex;gap:10px;align-items:center;margin-bottom:4px">
       ${kind ? avatar(n.key, n.label, 40, kind === 'person') : `<span class="gdot" style="width:14px;height:14px;background:${WXGraph.palette().types[n.type]}"></span>`}
-      <h4 style="margin:0">${esc(n.label)}</h4></div>
+      <h3 style="margin:0">${esc(n.label)}</h3></div>
     <div class="sub">${esc(WXGraph.TYPE_LABEL[n.type] || n.type)}${n.tags && n.tags.length ? ' · ' + n.tags.map(esc).join(' / ') : ''}</div>
     <div class="card" style="padding:4px 14px;margin-bottom:14px">
       ${rows.map(([k, v]) => `<div class="checkline" style="padding:7px 0"><span class="caption muted">${esc(k)}</span><span class="sp"></span><span class="caption mono">${esc(String(v == null ? '—' : v))}</span></div>`).join('')}
@@ -1741,9 +2029,9 @@ async function tabRelations(panel, body) {
     <div class="section">
       <h2>${kind === 'group' ? '群 ↔ 我' : '联系人 ↔ 我'}</h2>
       <p class="desc">强度由聊天记录算出：参与度、双向平衡、回复时延、共同群、新鲜度。人工标签与重要度会覆盖自动结论。</p>
-      <div class="card" style="overflow:hidden">
+      <div class="card" style="overflow-x:auto">
         <table class="table"><thead><tr>${cols.map(c => `<th>${c}</th>`).join('')}</tr></thead>
-        <tbody>${items.map(x => `<tr data-rel="${esc(x.key)}" style="cursor:pointer">
+        <tbody>${items.map(x => `<tr data-rel="${esc(x.key)}" tabindex="0" style="cursor:pointer">
           <td><div style="display:flex;gap:8px;align-items:center">${avatar(x.key, x.name, 28, kind === 'person')}
             <div style="min-width:0"><div style="font-weight:550">${esc(x.name)}</div>
             <div class="caption muted">${kind === 'group' ? esc(x.category || '') + ' · ' + x.members + ' 人' : esc(x.relation || '')}</div></div></div></td>
@@ -1758,7 +2046,11 @@ async function tabRelations(panel, body) {
         </tr>`).join('') || `<tr><td colspan="9">${stateBlock({ title: '没有匹配的对象', desc: '换个关键词。' })}</td></tr>`}</tbody></table>
       </div>
     </div></div>`;
-  $$('tbody tr[data-rel]', body).forEach(tr => tr.onclick = () => openRelationDrawer(kind, tr.dataset.rel));
+  $$('tbody tr[data-rel]', body).forEach(tr => {
+    const open = () => openRelationDrawer(kind, tr.dataset.rel);
+    tr.onclick = open;
+    tr.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } };
+  });
 }
 
 /* --------------------------------- 人设 --------------------------------- */
@@ -1826,7 +2118,7 @@ async function tabPersona(panel, body) {
       </div>
       <div class="section">
         <h2>分场景语气</h2>
-        <div class="card" style="overflow:hidden">
+        <div class="card" style="overflow-x:auto">
           <table class="table"><thead><tr><th>场景</th><th style="text-align:right">样本</th><th style="text-align:right">平均字数</th><th style="text-align:right">礼貌词</th><th style="text-align:right">表情</th></tr></thead>
           <tbody>${Object.entries(pr.byRelation).sort((a, b) => b[1].n - a[1].n).map(([k, v]) =>
             `<tr><td>${esc(k)}</td><td class="mono" style="text-align:right">${v.n}</td><td class="mono" style="text-align:right">${v.avgLen}</td>
@@ -1957,21 +2249,26 @@ async function tabSettings(panel, body) {
   const st = await api('/api/status');
   S.platform = st.platform; S.caps = st.capabilities || {};
   const cfg = st.config || {};
-  const snd = await api('/api/send/queue');
-  const tokens = (await api('/api/auth/tokens')).tokens || [];
-  const logs = (await api('/api/send/log')).log.slice(0, 10);
-  S.scopeGroups = (await api('/api/scopes')).groups;
-  S.authPolicy = await api('/api/auth/policy');
-  S.sessions = (await api('/api/auth/sessions')).sessions || [];
-  S.models = await api('/api/models');
-  S.audit = await api('/api/audit?limit=100&q=' + encodeURIComponent(S.auditQ || ''));
-  S.rc = await api('/api/replyconfig');
-  S.upd = await api('/api/update');
-  S.rcChats = (await api('/api/chats')).chats || [];
+  const [snd, tokensR, logR, scopesR, policyR, sessionsR, modelsR, auditR, rcR, updR, chatsR] = await Promise.all([
+    api('/api/send/queue'), api('/api/auth/tokens'), api('/api/send/log'), api('/api/scopes'),
+    api('/api/auth/policy'), api('/api/auth/sessions'), api('/api/models'),
+    api('/api/audit?limit=100&q=' + encodeURIComponent(S.auditQ || '')),
+    api('/api/replyconfig'), api('/api/update'), api('/api/chats'),
+  ]);
+  const tokens = tokensR.tokens || [];
+  const logs = logR.log.slice(0, 10);
+  S.scopeGroups = scopesR.groups;
+  S.authPolicy = policyR;
+  S.sessions = sessionsR.sessions || [];
+  S.models = modelsR;
+  S.audit = auditR;
+  S.rc = rcR;
+  S.upd = updR;
+  S.rcChats = chatsR.chats || [];
   S.rcEff = {};
-  for (const u of Object.keys(S.rc.chats || {})) {
+  await Promise.all(Object.keys(S.rc.chats || {}).map(async (u) => {
     S.rcEff[u] = await api('/api/replyconfig/effective?chat=' + encodeURIComponent(u));
-  }
+  }));
   const secs = SETTING_SECTIONS;
   panel.innerHTML = `<div class="panel-head"><div class="panel-title"><span class="title-sm">设置</span></div></div>
     <div class="panel-body">${secs.map(([id, l, ic]) => `<button class="navitem ${S.settingsSection === id ? 'on' : ''}" data-sec="${id}">${icon(ic, 15)} ${l}</button>`).join('')}</div>`;
@@ -2026,7 +2323,7 @@ node bin/wx export --type messages --out ./out.csv</div>
         </div>
 
         <h3 class="title-sm" style="margin:18px 0 8px">登录会话</h3>
-        <div class="card" style="overflow:hidden;margin-bottom:8px">
+        <div class="card" style="overflow-x:auto;margin-bottom:8px">
           <table class="table"><thead><tr><th>设备</th><th>来源</th><th>登录时间</th><th>最近活动</th><th>到期</th><th></th></tr></thead>
           <tbody>${(S.sesAll ? ses : ses.slice(0, 6)).map(x => `<tr>
             <td>${esc(x.device)}${x.current ? ' <span class="chip brand">当前</span>' : ''}</td>
@@ -2043,7 +2340,7 @@ node bin/wx export --type messages --out ./out.csv</div>
         </div>
 
         <h3 class="title-sm" style="margin:22px 0 8px">访问令牌</h3>
-        <div class="card" style="overflow:hidden">
+        <div class="card" style="overflow-x:auto">
           <table class="table"><thead><tr><th>名称 / 用途</th><th>能力</th><th>令牌</th><th>状态</th><th>到期</th><th>最近使用</th><th></th></tr></thead>
           <tbody>${tokens.map(t => `<tr>
             <td><div style="font-weight:550">${esc(t.name)}</div>${t.description ? `<div class="caption muted">${esc(t.description)}</div>` : ''}</td>
@@ -2126,7 +2423,7 @@ node bin/wx export --type messages --out ./out.csv</div>
       <div class="section">
         <h2>按用途路由</h2>
         <p class="desc">不同用途走不同模型；未设置的用途回落 default。失败时按回退链依次重试。</p>
-        <div class="card" style="overflow:hidden">
+        <div class="card" style="overflow-x:auto">
           <table class="table"><thead><tr><th>用途</th><th>Provider</th><th>模型</th></tr></thead>
           <tbody>${(mv.purposes || ['default']).map(pu => {
             const r = (mv.routes || {})[pu] || {};
@@ -2141,6 +2438,13 @@ node bin/wx export --type messages --out ./out.csv</div>
           <input class="input" id="fbIds" value="${esc((mv.fallback || []).join(','))}" placeholder="provider id，逗号分隔" style="flex:1">
           <button class="btn btn-sm" data-act="saveFallback">保存回退</button>
         </div>
+        <div class="row" style="margin-top:8px;align-items:center">
+          <label class="caption" style="display:flex;align-items:center;gap:6px;cursor:pointer">
+            <input type="checkbox" id="cliFb" ${mv.cliFallback ? 'checked' : ''}> 渠道全挂/未配渠道时允许回退本机智能体 CLI（qodercli 等，慢）
+          </label>
+          <button class="btn btn-sm" data-act="saveCliFb">保存</button>
+        </div>
+        <div class="caption muted" style="margin-top:6px">默认关闭：未配渠道时 AI 回本地启发式并标注来源，不静默起 CLI 进程。</div>
         <div class="caption muted" style="margin-top:10px">模型侧计费走 provider 账户；带 -tp 后缀的模型走 Token Plan 额度，改计费方式不会回写这里的配置。</div>
       </div>
       <div class="section">
@@ -2161,7 +2465,7 @@ node bin/wx export --type messages --out ./out.csv</div>
           <div class="checkline"><span>超时</span><span class="sp"></span>
             <input class="input" id="agTimeout" type="number" value="${Math.round((ac.timeoutMs || 120000) / 1000)}" style="width:70px;height:26px"><span class="caption muted">秒</span></div>
         </div>
-        <div class="card" style="overflow:hidden;max-width:720px">
+        <div class="card" style="overflow-x:auto;max-width:720px">
           <table class="table"><thead><tr><th>后端</th><th>状态</th><th>调用形态</th><th></th></tr></thead>
           <tbody>${(av.backends || []).map(b => `<tr>
             <td>${esc(b.name)}${b.active ? ' <span class="chip brand">默认</span>' : ''}${b.inFallback ? ' <span class="chip">回退</span>' : ''}</td>
@@ -2187,7 +2491,7 @@ node bin/wx export --type messages --out ./out.csv</div>
           <span class="caption muted">共 ${a.total} 条</span><span style="flex:1"></span>
           <button class="btn btn-sm" data-act="auditExport">${icon('Download', 13)} 导出 CSV</button>
         </div>
-        <div class="card" style="overflow:hidden">
+        <div class="card" style="overflow-x:auto">
           <table class="table"><thead><tr><th>时间</th><th>主体</th><th>动作</th><th>对象</th><th>结果</th></tr></thead>
           <tbody>${a.items.map(x => `<tr><td class="mono caption">${esc((x.at || '').slice(5, 19).replace('T', ' '))}</td>
             <td class="caption">${esc(x.actor || '')}</td><td class="mono caption">${esc(x.action || '')}</td>
@@ -2266,7 +2570,7 @@ node bin/wx export --type messages --out ./out.csv</div>
       <div class="section">
         <h2>按会话覆盖</h2>
         <p class="desc">只写与全局不同的字段；留空即继承。内外群按群名推断，判不出的标 unknown 等你选。</p>
-        <div class="card" style="overflow:hidden">
+        <div class="card" style="overflow-x:auto">
           <table class="table"><thead><tr><th>会话</th><th>生效模式</th><th>内外群</th><th>覆盖项</th><th></th></tr></thead>
           <tbody>${ovKeys.length ? ovKeys.map(u => {
             const o = rc.chats[u];
@@ -2395,6 +2699,10 @@ node bin/wx export --type messages --out ./out.csv</div>
     saveFallback: async () => {
       await api('/api/models/fallback', { method: 'POST', body: JSON.stringify({ ids: $('#fbIds').value.split(',').map(x => x.trim()).filter(Boolean) }) });
       S.models = await api('/api/models'); toast('回退链已保存'); renderTab();
+    },
+    saveCliFb: async () => {
+      await api('/api/models/clifallback', { method: 'POST', body: JSON.stringify({ on: $('#cliFb').checked }) });
+      S.models = await api('/api/models'); toast($('#cliFb').checked ? 'CLI 兜底已开启' : 'CLI 兜底已关闭'); renderTab();
     },
     testModel: async () => {
       const r = await api('/api/models/test', { method: 'POST', body: JSON.stringify({ id: $('#mdPick').dataset.value || null }) });
@@ -2564,7 +2872,7 @@ async function openReplyOverride(u) {
     <input class="input" id="ov_${k}" type="number" value="${og[k] != null ? og[k] : ''}" placeholder="继承 ${eff.guard[k]}${ph ? ' ' + ph : ''}"></div>`;
   openDrawer(`
     <button class="btn btn-sm btn-ghost close">关闭</button>
-    <h4>${esc(eff.username)}</h4>
+    <h3>${esc(eff.username)}</h3>
     <div class="sub">只填与全局不同的字段；留空即继承。当前生效模式 ${esc(eff.mode)}（${eff.modeFrom === 'chat' ? '会话' : '全局'}）</div>
     <div class="field"><label>启用</label>
       <label class="caption" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="ovEnabled" ${o.enabled === false ? '' : 'checked'}> 允许对这个会话自动回复</label></div>
@@ -2602,7 +2910,7 @@ async function openReplyOverride(u) {
 function openPasswordDrawer() {
   openDrawer(`
     <button class="btn btn-sm btn-ghost close">关闭</button>
-    <h4>修改密码</h4><div class="sub">只影响页面登录，MCP / CLI 令牌不变。</div>
+    <h3>修改密码</h3><div class="sub">只影响页面登录，MCP / CLI 令牌不变。</div>
     <div class="field"><label>当前密码</label><input class="input" id="p0" type="password"></div>
     <div class="field"><label>新密码</label><input class="input" id="p1" type="password" placeholder="至少 8 位"></div>
     <div class="field"><label>确认新密码</label><input class="input" id="p2" type="password"></div>
@@ -2620,7 +2928,7 @@ function openPasswordDrawer() {
 function openSearch() {
   openDrawer(`
     <button class="btn btn-sm btn-ghost close">关闭</button>
-    <h4>搜索</h4><div class="sub">会话 / 联系人 / 消息，回车打开第一条。</div>
+    <h3>搜索</h3><div class="sub">会话 / 联系人 / 消息，回车打开第一条。</div>
     <div class="field">${searchHtml('gq', '', '输入关键词')}</div>
     <div id="gres"></div>`);
   const box = $('#gres');
@@ -2655,6 +2963,15 @@ function togglePanel() {
   localStorage.setItem('wx.panelOff', S.panelOff ? '1' : '0');
   const shell = $('#appShell');
   if (shell) shell.classList.toggle('panel-off', S.panelOff);
+  const tg = document.getElementById('panelToggle');
+  if (tg) {
+    if (S.panelOff) document.querySelector('.page-head').prepend(tg);
+    else {
+      const pt = document.querySelector('#panel .panel-title');
+      if (pt) pt.appendChild(tg); else document.querySelector('.page-head').prepend(tg);
+    }
+  }
+  syncScrim();
 }
 function toggleAside() {
   S.asideOff = !S.asideOff;
@@ -2689,7 +3006,13 @@ function connectSse() {
   });
   es.addEventListener('change', () => {
     toast('有新数据');
-    if (['overview', 'need', 'replies'].includes(S.tab)) renderTab();
+    if (!['overview', 'need', 'replies'].includes(S.tab)) return;
+    // 正在输入或下拉展开时别整页重渲染：会销毁焦点。等下一轮再来。
+    const ae = document.activeElement;
+    const typing = ae && root.contains(ae) && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable);
+    const ddOpen = document.querySelector('.dd-btn[aria-expanded="true"]');
+    if (typing || ddOpen) return;
+    renderTab();
   });
   es.addEventListener('error', () => {
     const chip = $('#liveChip');

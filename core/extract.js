@@ -179,6 +179,7 @@ function extract({ onProgress } = {}) {
           text,
           senderHint,
           mention: detectMention(sourceRaw, text, selfWxid, selfNameList),
+          xml: ['image', 'video', 'voice', 'app', 'link', 'file'].includes(kind) ? sourceRaw : '',
         };
         list.push(msg);
         total++;

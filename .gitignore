@@ -25,6 +25,8 @@
 candidates.jsonl
 data-demo/
 data/
+data-active
+data-global/
 decrypted/
 desktop/gen/
 desktop/icons/icon.iconset/

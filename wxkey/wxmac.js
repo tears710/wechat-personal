@@ -379,21 +379,26 @@ function countBy(arr) {
 
 /* --------------------------------- decrypt -------------------------------- */
 function decrypt({ only } = {}) {
+  // 账号以活动环境为准（WX_ACCOUNT/链接），不被 keys.json 的归属反向劫持：
+  // 跨账号解密会把别的账号的库写进本账号 private/decrypted，整条媒体/消息链路错位。
+  const account = paths.currentAccount();
   const keys = paths.readJson(KEYS_FILE, null);
   if (!keys) fail('没有 keys.json，先 verify');
-  const account = paths.currentAccount(keys.account);
-  // 原始容器（未被动过）优先；否则读当前容器（克隆）
-  const sourceRoot = fs.existsSync(BACKUP) ? BACKUP : CONTAINER;
+  if (keys.account && keys.account !== account.account) {
+    fail(`keys.json 属于账号 ${keys.account}，当前活动账号 ${account.account}：拒绝跨账号解密（切到对应账号或重新取密钥）`);
+  }
+  // 容器账号（WX_FILES_ROOT）：库文件经 bind-mount 直接可读，无备份/克隆映射
+  const containerMode = !!process.env.WX_FILES_ROOT;
+  const sourceRoot = containerMode ? null : (fs.existsSync(BACKUP) ? BACKUP : CONTAINER);
   const dbs = paths.findDbs(account.dbStorage).map(d => ({
     rel: path.join(d.group, d.name), group: d.group, name: d.name,
-    // 库文件在备份/克隆里的实际路径
-    src: path.join(sourceRoot, path.relative(CONTAINER, d.path)),
+    src: containerMode ? d.path : path.join(sourceRoot, path.relative(CONTAINER, d.path)),
   }));
   const filters = only ? only.split(',').map(s => s.trim()) : null;
 
   const outRoot = path.join(paths.PRIVATE, 'decrypted');
   paths.ensureDir(outRoot);
-  const report = { at: new Date().toISOString(), source: sourceRoot, decrypted: [], skipped: [], failed: [] };
+  const report = { at: new Date().toISOString(), source: sourceRoot || account.dbStorage, decrypted: [], skipped: [], failed: [] };
 
   for (const d of dbs) {
     if (filters && !filters.some(f => d.group === f || d.rel.includes(f))) continue;
@@ -405,13 +410,10 @@ function decrypt({ only } = {}) {
       const aesKey = Buffer.from(k.aesKey, 'hex');
       const v = sc4.verifyKey(buf, aesKey);
       if (!v.ok) { report.skipped.push({ db: d.rel, reason: 'verify_' + v.reason }); continue; }
-      const plain = sc4.decryptDb(buf, aesKey);
       const outFile = path.join(outRoot, d.rel);
       paths.ensureDir(path.dirname(outFile));
-      const tmp = outFile + '.tmp-' + process.pid;
-      fs.writeFileSync(tmp, plain, { mode: 0o600 });
-      fs.renameSync(tmp, outFile);
-      report.decrypted.push({ db: d.rel, bytes: plain.length, pages: plain.length / sc4.PAGE });
+      const r = sc4.decryptFile(d.src, outFile, aesKey);
+      report.decrypted.push({ db: d.rel, bytes: r.bytes, pages: r.pages, wal: r.wal });
     } catch (e) {
       report.failed.push({ db: d.rel, error: e.message });
     }

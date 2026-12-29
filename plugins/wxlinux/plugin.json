@@ -1,0 +1,12 @@
+{
+  "id": "wxlinux",
+  "name": "多账号",
+  "version": "0.2.0",
+  "description": "多微信账号管理：Mac 本机 + Linux 容器/桥接 VM，每账号独立 display 可并存登录；扫码登录探测、内存取密钥、解密建库（含 WAL 合并）、单端口热切换。",
+  "scopes": [
+    { "key": "wxlinux.read", "name": "读取容器账号与管线状态" },
+    { "key": "wxlinux.write", "name": "管理容器账号、取密钥与建库" }
+  ],
+  "pages": ["accounts"],
+  "hooks": []
+}

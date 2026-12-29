@@ -110,9 +110,9 @@ const NOTIFY_LINES = [
 const msgs = new Map();
 const chats = [];
 
-function addMsg(chat, sender, text, ts, kind, mention) {
+function addMsg(chat, sender, text, ts, kind, mention, xml) {
   const list = msgs.get(chat) || [];
-  list.push({ lid: String(list.length + 1), sid: String(list.length + 1), ts, sender, kind: kind || 'text', text, senderHint: '', mention: !!mention, type: 1 });
+  list.push({ lid: String(list.length + 1), sid: String(list.length + 1), ts, sender, kind: kind || 'text', text, senderHint: '', mention: !!mention, type: 1, xml: xml || '' });
   msgs.set(chat, list);
 }
 
@@ -176,7 +176,10 @@ const EXTRA = [
 ];
 for (const [username, name, ch, pool, n] of EXTRA) {
   for (let i = 0; i < n; i++) {
-    addMsg(username, username, pick(pool), NOW - Math.floor(rand() * 30 * DAY), (ch === 'official' || ch === 'miniapp') ? 'link' : 'text');
+    const t = pick(pool);
+    const isLink = (ch === 'official' || ch === 'miniapp');
+    addMsg(username, username, t, NOW - Math.floor(rand() * 30 * DAY), isLink ? 'link' : 'text', false,
+      isLink ? `<msg><appmsg><title>${t}</title><url>https://example.com/article/${username}-${i}</url></appmsg></msg>` : '');
   }
   const list = msgs.get(username).sort((a, b) => a.ts - b.ts);
   msgs.set(username, list);
@@ -186,6 +189,32 @@ for (const [username, name, ch, pool, n] of EXTRA) {
     members: [username], msgCount: list.length, channel: ch,
     appTally: (ch === 'official' || ch === 'miniapp') ? { mini: 0, article: n, other: 0 } : null,
   });
+}
+
+/* 媒体 / 表情 / 链接演示消息（素材全虚构：tools/demo-assets） */
+const crypto = require('crypto');
+const md5 = (s) => crypto.createHash('md5').update(s).digest('hex');
+const ASSETS = path.join(__dirname, 'demo-assets');
+const IMG_BASE = 'demoimg0000000000000000000000001';
+const VID_BASE = 'demovid0000000000000000000000001';
+const mediaChat = 'demo_core@chatroom';
+fs.mkdirSync(path.join(OUT, 'msg', 'attach', md5(mediaChat), '2026-12', 'Img'), { recursive: true });
+fs.mkdirSync(path.join(OUT, 'msg', 'video', '2026-12'), { recursive: true });
+fs.copyFileSync(path.join(ASSETS, 'demo-image.png'), path.join(OUT, 'msg', 'attach', md5(mediaChat), '2026-12', 'Img', IMG_BASE + '.png'));
+fs.copyFileSync(path.join(ASSETS, 'demo-video.mp4'), path.join(OUT, 'msg', 'video', '2026-12', VID_BASE + '.mp4'));
+fs.copyFileSync(path.join(ASSETS, 'demo-thumb.jpg'), path.join(OUT, 'msg', 'video', '2026-12', VID_BASE + '_thumb.jpg'));
+addMsg(mediaChat, PEOPLE[0][0], '[图片]', NOW - 7200, 'image', false, `<msg><img md5="${IMG_BASE}" length="2048" /></msg>`);
+addMsg(mediaChat, SELF, '收到彩条测试图，配色没问题 [强][抱拳]', NOW - 7200 + 300);
+addMsg(mediaChat, PEOPLE[1][0], '[视频]', NOW - 3600, 'video', false, `<msg><videomsg md5="${VID_BASE}" rawmd5="${VID_BASE}" length="5" /></msg>`);
+addMsg(mediaChat, SELF, '测试视频收到，5 秒彩条 [胜利][OK]', NOW - 3600 + 240);
+addMsg(mediaChat, PEOPLE[0][0], '演示站点 https://example.com/demo 已上线，验收看这里', NOW - 1800);
+addMsg('gh_demo_tech', 'gh_demo_tech', 'Remotion 渲染管线升级说明', NOW - 21600, 'link', false, '<msg><appmsg><title>Remotion 渲染管线升级说明</title><url>https://example.com/remotion-notes</url></appmsg></msg>');
+for (const c of chats) {
+  const list = msgs.get(c.username);
+  if (list && list.length) {
+    const last = list[list.length - 1];
+    if (last.ts > c.lastTs) { c.lastTs = last.ts; c.summary = last.text.slice(0, 40); c.msgCount = list.length; }
+  }
 }
 
 chats.sort((a, b) => b.lastTs - a.lastTs);

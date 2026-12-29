@@ -45,7 +45,7 @@
   /* 文字 */
   --foreground: oklch(0.141 0.005 285.823);
   --muted-foreground: oklch(0.505 0.016 285.938);
-  --faint-foreground: oklch(0.606 0.016 285.938);
+  --faint-foreground: oklch(0.55 0.016 285.938);
 
   /* 交互 */
   --primary: oklch(0.21 0.006 285.885);
@@ -96,6 +96,8 @@
   --row-height: 36px;
 
   --tooltip: oklch(0.21 0.006 285.885);
+  --on-tooltip: oklch(0.985 0 0);
+  --scrim: oklch(0.14 0 0 / 32%);
   --scrollbar-thumb: oklch(0 0 0 / 10%);
   --scrollbar-thumb-hover: oklch(0 0 0 / 18%);
 }
@@ -115,7 +117,7 @@
 
   --foreground: oklch(0.985 0 0);
   --muted-foreground: oklch(0.705 0.015 286.067);
-  --faint-foreground: oklch(0.60 0.015 286.067);
+  --faint-foreground: oklch(0.62 0.015 286.067);
 
   --primary: oklch(0.92 0.004 286.32);
   --primary-foreground: oklch(0.21 0.006 285.885);
@@ -152,6 +154,8 @@
   --sidebar-border: oklch(1 0 0 / 10%);
 
   --tooltip: oklch(0.3 0.006 286.033);
+  --on-tooltip: oklch(0.985 0 0);
+  --scrim: oklch(0 0 0 / 46%);
   --scrollbar-thumb: oklch(1 0 0 / 12%);
   --scrollbar-thumb-hover: oklch(1 0 0 / 20%);
 }

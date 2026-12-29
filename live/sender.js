@@ -23,6 +23,7 @@ const AUDIT = path.join(paths.DATA, 'sends.jsonl');
 
 function loadQueue() { return paths.readJson(QUEUE, { items: [] }); }
 function saveQueue(q) { paths.writeJsonPrivate(QUEUE, q); return q; }
+const sleepMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 function audit(ev) {
   paths.ensureDir(paths.DATA);
@@ -77,18 +78,23 @@ function lastSentAt() {
 }
 
 /** 返回 null 表示放行，否则返回拒绝原因。闸门取「会话覆盖 > 全局」的生效值 */
-function gate(username, { auto, text } = {}) {
+function gate(username, { auto, text, manual } = {}) {
   const cfg = config.load();
   if (cfg.redact !== 'off') return '脱敏模式开启时不发送（草稿已被改写）';
   const info = chatInfo(username);
   const eff = replyconfig.effective(username, info.chat ? info.chat.name : '');
+  const g = eff.guard;
+  if (text && Array.from(String(text)).length > g.maxChars) return `草稿超过 ${g.maxChars} 字上限`;
+  if (text && (g.blockPatterns || []).some(p => String(text).includes(p))) return '草稿命中敏感词硬门';
+  const br = breakerState();
+  if (br.open) return `连续失败已熔断，${Math.ceil(br.remainSec)}s 后恢复`;
+  // 人工发送：人即闸门，只守上面的硬门；时段/限额/间隔/模式是防自动化的，不拦人
+  if (manual || !auto) return null;
   if (eff.enabled === false) return '该会话已关闭自动回复';
   const mode = eff.mode;
   if (mode === 'off') return '自动回复已关闭';
-  if (auto && mode !== 'auto') return '该会话不是自动模式';
-  if (auto && cfg.send.allow.length && !cfg.send.allow.includes(username)) return '该会话不在自动发送白名单';
-
-  const g = eff.guard;
+  if (mode !== 'auto') return '该会话不是自动模式';
+  if (cfg.send.allow.length && !cfg.send.allow.includes(username)) return '该会话不在自动发送白名单';
   const now = new Date();
   const hour = now.getHours();
   const [qs, qe] = g.quietHours || [23, 8];
@@ -97,10 +103,6 @@ function gate(username, { auto, text } = {}) {
   if (todayCount() >= g.dailyLimit) return '已达今日发送上限';
   const gap = (Date.now() - lastSentAt()) / 1000;
   if (lastSentAt() && gap < g.minIntervalSeconds) return `距上次发送不足 ${g.minIntervalSeconds}s`;
-  if (text && Array.from(String(text)).length > g.maxChars) return `草稿超过 ${g.maxChars} 字上限`;
-  if (text && (g.blockPatterns || []).some(p => String(text).includes(p))) return '草稿命中敏感词硬门';
-  const br = breakerState();
-  if (br.open) return `连续失败已熔断，${Math.ceil(br.remainSec)}s 后恢复`;
   return null;
 }
 
@@ -120,17 +122,20 @@ function breakerState() {
 }
 
 /** 每次尝试前重验：取消 / 干跑 / 硬门 / 会话状态（参照 SendCheck） */
-function sendCheck(item) {
+function sendCheck(item, opts = {}) {
   const cur = findItem(item.id);
   if (!cur || cur.status !== 'pending') return '这条已被取消或处理';
-  const deny = gate(item.chat, { text: item.text });
+  const deny = gate(item.chat, { text: item.text, auto: opts.auto, manual: opts.manual });
   if (deny) return deny;
-  const info = chatInfo(item.chat);
-  if (info.last && item.expectTs && info.last.ts > item.expectTs) return '会话已有新消息，草稿作废';
+  // 通知不是回复：群里来了新消息不作废通知（notice 标记由群发等主动发送场景传入）
+  if (!item.notice) {
+    const info = chatInfo(item.chat);
+    if (info.last && item.expectTs && info.last.ts > item.expectTs) return '会话已有新消息，草稿作废';
+  }
   return null;
 }
 
-function enqueue({ chat, text, source, expectTs }) {
+function enqueue({ chat, text, source, expectTs, raw, notice }) {
   const info = chatInfo(chat);
   if (!info.chat) throw new Error('会话不存在：' + chat);
   const eff = effFor(chat, info.chat.name);
@@ -138,14 +143,15 @@ function enqueue({ chat, text, source, expectTs }) {
   const maxN = Math.max(1, Number(eff.guard.aggregateMaxMsgs) || 1);
 
   // 窗口内的多条对方消息合并成一次回复；已有待处理条目在窗口内则并入，不新建
-  const incoming = win > 0 ? pendingIncoming(chat, win, maxN) : [];
+  // raw=人工回复框：逐字保留用户文本，不合并窗口消息、不被 AI 草稿替换
+  const incoming = (win > 0 && !raw) ? pendingIncoming(chat, win, maxN) : [];
   const quotes = incoming.length ? incoming : [{ ts: expectTs || (info.last ? info.last.ts : 0), text: String(text || '') }];
   const combined = quotes.map(q => q.text).join('\n').slice(0, 1200);
   const latestTs = Math.max(...quotes.map(q => q.ts || 0));
 
   let draft = String(text || '').trim();
   let coversAll = quotes.length <= 1;
-  if (quotes.length > 1) {
+  if (quotes.length > 1 && !raw) {
     try {
       const s = sync.sessionSuggestion(chat, combined);
       if (s && s.draft) { draft = s.draft; coversAll = true; }
@@ -175,6 +181,7 @@ function enqueue({ chat, text, source, expectTs }) {
     id: crypto.randomBytes(6).toString('hex'),
     chat, chatName: info.chat.name, text: draft,
     source: source || 'manual',
+    notice: !!notice,
     expectTs: latestTs || expectTs || 0,
     quotes, mergedCount: quotes.length, windowSec: win, coversAll,
     status: 'pending',
@@ -208,7 +215,7 @@ function execute(id, { auto } = {}) {
   if (!item) throw new Error('队列里没有这条：' + id);
   if (item.status !== 'pending') throw new Error('这条已处理：' + item.status);
 
-  const deny = sendCheck(Object.assign({}, item, { auto }));
+  const deny = sendCheck(Object.assign({}, item, { auto }), { auto, manual: !auto });
   if (deny) {
     setStatus(id, 'failed', { reason: deny, finishedAt: new Date().toISOString() });
     audit({ event: 'denied', id, chat: item.chat, reason: deny, durationMs: Date.now() - started });
@@ -223,7 +230,7 @@ function execute(id, { auto } = {}) {
 
   let opened;
   try {
-    opened = uiauto.openChat(item.chatName);
+    opened = uiauto.openChat(item.chatName, { username: item.chat });
   } catch (e) {
     setStatus(id, 'failed', { reason: e.message });
     audit({ event: 'error', id, chat: item.chat, reason: e.message });
@@ -242,6 +249,29 @@ function execute(id, { auto } = {}) {
   const rows = uiauto.rowsOf(shot);
   const probe = Array.from(item.text.replace(/\s+/g, '')).slice(0, 12).join('');
   const landed = rows.some(r => r.text.replace(/\s+/g, '').includes(probe));
+
+  // 确定性读回：按 username 查库确认文本落在目标会话；落在别处=疑似发错，立即告警
+  let readback = null;
+  if (landed) {
+    const since = Math.floor(started / 1000) - 5;
+    for (let i = 0; i < 4 && !readback; i++) {
+      try {
+        const db = new DatabaseSync(path.join(paths.DATA, 'wechat.sqlite'), { readOnly: true });
+        try {
+          const hits = db.prepare('SELECT DISTINCT chat FROM msg WHERE ts >= ? AND text LIKE ?').all(since, '%' + item.text.slice(0, 12) + '%');
+          if (hits.length) readback = hits.map(h => h.chat);
+        } finally { db.close(); }
+      } catch (e) {}
+      if (!readback) sleepMs(1500);
+    }
+  }
+  const misrouted = landed && readback && !readback.includes(item.chat);
+  if (misrouted) {
+    setStatus(id, 'failed', { finishedAt: new Date().toISOString(), reason: '读回发现文本落在其他会话（' + readback.join(',') + '），疑似发错，请人工核对', shot: shot.file });
+    audit({ event: 'misroute_suspected', id, chat: item.chat, readback, durationMs: Date.now() - started });
+    return { ok: false, reason: '疑似发错会话，已标记失败并告警' };
+  }
+  audit({ event: 'readback', id, chat: item.chat, chats: readback || [], ok: !readback || readback.includes(item.chat) });
 
   const sentAt = new Date().toISOString();
   const durationMs = Date.now() - started;
@@ -290,7 +320,7 @@ function assistFill({ chat, text }) {
   if (!info.chat) return { ok: false, reason: '会话不存在' };
   if (!uiauto.frontmost || false) { /* noop */ }
   let r;
-  try { r = uiauto.openAndFill(info.chat.name, t); }
+  try { r = uiauto.openAndFill(info.chat.name, t, { username: chat }); }
   catch (e) { r = { ok: false, reason: e.message }; }
   audit({ event: r.ok ? 'assist_filled' : 'assist_failed', chat, chatName: info.chat.name, chars: t.length, reason: r.reason || null, shot: r.shot });
   return Object.assign({ chatName: info.chat.name }, r);

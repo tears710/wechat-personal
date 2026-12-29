@@ -53,7 +53,16 @@ fn has_server(dir: &Path) -> bool {
 }
 
 fn node_bin() -> String {
-    std::env::var("WX_NODE").unwrap_or_else(|_| "node".to_string())
+    if let Ok(p) = std::env::var("WX_NODE") {
+        return p;
+    }
+    // GUI 启动（open/双击）的 PATH不含 homebrew 等 shell 路径，按常见安装位探测
+    for c in ["/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"] {
+        if Path::new(c).exists() {
+            return c.to_string();
+        }
+    }
+    "node".to_string()
 }
 
 fn listening() -> bool {
@@ -96,6 +105,34 @@ fn wait_ready(timeout: Duration) -> bool {
 }
 
 #[tauri::command]
+fn open_external(url: String) -> Result<(), String> {
+    // WKWebView 不处理 _blank 新窗口：桌面壳里这类链接交系统默认浏览器
+    if !(url.starts_with("http://") || url.starts_with("https://")) || url.contains('"') {
+        return Err("仅支持 http/https 链接".to_string());
+    }
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = Command::new("open");
+        c.arg(&url);
+        c
+    };
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = Command::new("cmd");
+        c.args(["/C", "start", "", &url]);
+        c
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut cmd = {
+        let mut c = Command::new("xdg-open");
+        c.arg(&url);
+        c
+    };
+    cmd.spawn().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
 fn server_status() -> serde_json::Value {
     let dir = project_dir();
     serde_json::json!({
@@ -123,7 +160,7 @@ fn restart_server(state: tauri::State<'_, ServerChild>) -> serde_json::Value {
 fn main() {
     tauri::Builder::default()
         .manage(ServerChild(Mutex::new(None)))
-        .invoke_handler(tauri::generate_handler![server_status, restart_server])
+        .invoke_handler(tauri::generate_handler![server_status, restart_server, open_external])
         .setup(|app| {
             let child = if listening() { None } else { spawn_server() };
             let ready = wait_ready(Duration::from_secs(20));

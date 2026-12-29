@@ -13,6 +13,7 @@ const { extract } = require('./extract');
 const { buildOntology } = require('./ontology');
 const manage = require('./manage');
 const { buildSuggestions } = require('./suggest');
+const config = require('./config');
 const { kindLabel } = require('./schema');
 
 const STORE = path.join(paths.DATA, 'wechat.sqlite');
@@ -37,7 +38,7 @@ function writeStore(model, ontology) {
                       tags TEXT, status TEXT, note TEXT, pinned INTEGER, manual_category INTEGER, owner TEXT,
                       my_alias TEXT, my_alias_votes INTEGER, channel TEXT);
     CREATE TABLE chat_member(chat TEXT, member TEXT, PRIMARY KEY(chat, member));
-    CREATE TABLE msg(id INTEGER PRIMARY KEY, chat TEXT, ts INTEGER, sender TEXT, kind TEXT, text TEXT, mention INTEGER);
+    CREATE TABLE msg(id INTEGER PRIMARY KEY, chat TEXT, ts INTEGER, sender TEXT, kind TEXT, text TEXT, mention INTEGER, xml TEXT);
     CREATE INDEX idx_msg_chat ON msg(chat, ts);
     CREATE INDEX idx_msg_ts ON msg(ts);
   `);
@@ -79,10 +80,10 @@ function writeStore(model, ontology) {
     for (const m of c.members) insMember.run(c.username, m);
   }
 
-  const insMsg = db.prepare('INSERT INTO msg(chat, ts, sender, kind, text, mention) VALUES (?,?,?,?,?,?)');
+  const insMsg = db.prepare('INSERT INTO msg(chat, ts, sender, kind, text, mention, xml) VALUES (?,?,?,?,?,?,?)');
   for (const [chat, msgs] of model.msgs) {
     for (const m of msgs) {
-      insMsg.run(chat, m.ts, m.sender || '', m.kind, m.text || kindLabel(m.kind), m.mention ? 1 : 0);
+      insMsg.run(chat, m.ts, m.sender || '', m.kind, m.text || kindLabel(m.kind), m.mention ? 1 : 0, m.xml || '');
     }
   }
   db.exec('COMMIT');
@@ -175,6 +176,12 @@ function build({ quiet, model: given } = {}) {
   // 传入 model 时跳过抽取：演示夹具与测试用同一条构建链路，不另写一套
   const model = given || extract();
   if (!given) log('· 抽取解密库 …');
+  // 迁移/新库常缺群名（contact 无记录）：人工/AI 补的名字覆盖优先于 ID 回退
+  const chatOv0 = manage.overrides('chat');
+  for (const c of model.chats) {
+    const ov = chatOv0[c.username];
+    if (ov && ov.name) c.name = ov.name;
+  }
   log(`  ${model.stats.messages} 条消息 / ${model.stats.chats} 会话 / ${model.stats.contacts} 联系人`);
 
   log('· 构建个人本体 …');
@@ -185,7 +192,7 @@ function build({ quiet, model: given } = {}) {
   log(`  ${ontology.stats.nodes} 节点 / ${ontology.stats.edges} 边（可视化裁剪后 ${ontology.stats.graphNodes}/${ontology.stats.graphEdges}）`);
 
   log('· 回复建议 …');
-  const suggestions = buildSuggestions(model, ontology);
+  const suggestions = buildSuggestions(model, ontology, { maxWaitHours: config.load().need.maxWaitHours });
   log(`  待回复 ${suggestions.stats.total}（充分 ${suggestions.stats.strong} / 偏弱 ${suggestions.stats.weak} / 未命中 ${suggestions.stats.none}）`);
 
   log('· 写本地索引库 …');

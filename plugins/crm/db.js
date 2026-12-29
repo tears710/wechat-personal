@@ -89,6 +89,47 @@ const MIGRATIONS = [
       db.exec(`UPDATE crm_activity SET from_stage = ${mapA('from_stage')}, to_stage = ${mapA('to_stage')};`);
     },
   },
+  {
+    v: 3,
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS crm_notify_templates (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER, updated_at INTEGER);
+        CREATE TABLE IF NOT EXISTS crm_notify_audiences (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL, filter_json TEXT, created_at INTEGER);
+        CREATE TABLE IF NOT EXISTS crm_notify_tasks (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          title TEXT NOT NULL, template_id INTEGER, body TEXT NOT NULL,
+          gids_json TEXT NOT NULL, fix_json TEXT, overrides_json TEXT, filter_json TEXT,
+          status TEXT DEFAULT 'draft', created_at INTEGER, updated_at INTEGER);
+        CREATE TABLE IF NOT EXISTS crm_notify_items (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          task_id INTEGER NOT NULL, chat TEXT NOT NULL, chat_name TEXT,
+          rendered_text TEXT NOT NULL, queue_id TEXT, created_at INTEGER);
+        CREATE INDEX IF NOT EXISTS idx_crm_notify_items_task ON crm_notify_items(task_id);
+      `);
+      const now = Math.floor(Date.now() / 1000);
+      const seed = [
+        ['拍摄提醒', '各位{{org}}的伙伴好，拍摄定在 {{date}}，麻烦当天提前 30 分钟备好出品和场地。有变动请提前 1 天在群里说一声，谢谢～'],
+        ['改期通知', '抱歉通知：原定 {{date}} 的拍摄需要改期，新时间我这两天在群里和大家确认。给{{org}}添麻烦了，档期确认后第一时间同步。'],
+        ['尾款提醒', '{{org}}的伙伴好，合作尾款 ¥{{amount}} 按合同已到期，麻烦安排一下转账，数据截图和结算明细我发在群里。有疑问随时找我核对～'],
+      ];
+      const ins = db.prepare('INSERT INTO crm_notify_templates (name, body, created_at, updated_at) VALUES (?,?,?,?)');
+      const n = db.prepare('SELECT COUNT(*) n FROM crm_notify_templates').get().n;
+      if (n === 0) for (const [name, body] of seed) ins.run(name, body, now, now);
+    },
+  },
+  {
+    v: 4,
+    up(db) {
+      db.exec(`
+        ALTER TABLE crm_notify_tasks ADD COLUMN auto INTEGER DEFAULT 0;
+        ALTER TABLE crm_notify_tasks ADD COLUMN auto_interval INTEGER DEFAULT 0;
+      `);
+    },
+  },
 ];
 
 function migrate() {

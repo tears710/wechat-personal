@@ -80,7 +80,7 @@ function publicView() {
     protocols: PROTOCOLS, purposes: PURPOSES,
     presets: providers.PRESETS, presetGroups: providers.GROUPS,
     agents: agents.publicView(),
-    routes: m.routes || {}, fallback: m.fallback || [],
+    routes: m.routes || {}, fallback: m.fallback || [], cliFallback: !!m.cliFallback,
     providers: m.providers.map(p => ({
       id: p.id, name: p.name, protocol: p.protocol, baseUrl: p.baseUrl,
       keyKind: (p.keyRef || {}).kind || 'none', keyHint: keyHint(p),
@@ -232,8 +232,12 @@ function candidatesFor(purpose) {
 
 async function chat(messages, { purpose = 'default', maxTokens = 700, temperature = 0.3, timeoutMs = 45000 } = {}) {
   const chain = candidatesFor(purpose);
-  // 没配渠道就退回本机智能体 CLI（默认 qodercli），上层调用方无感
-  if (!chain.length) return await agents.chat(messages, { purpose, timeoutMs: Math.max(timeoutMs, 60000) });
+  // CLI 兜底为显式开关（cliFallback）：默认不走 qodercli 进程（启动+鉴权+上下文加载慢），
+  // 无渠道时上层回本地启发式并诚实标注，而不是静默起 CLI 等两分钟。
+  if (!chain.length) {
+    if (load().cliFallback) return await agents.chat(messages, { purpose, timeoutMs: Math.max(timeoutMs, 60000) });
+    throw new Error('未配置模型渠道（设置 › 模型），CLI 兜底未开启');
+  }
   const errors = [];
   for (const { p, model } of chain) {
     if (!model) { errors.push(p.id + ': 未指定模型'); continue; }
@@ -249,9 +253,12 @@ async function chat(messages, { purpose = 'default', maxTokens = 700, temperatur
       return { text: out, model, provider: p.id, protocol: p.protocol, usage: data.usage || null };
     } catch (e) { errors.push(p.id + ': ' + e.message); }
   }
-  // 渠道全挂了再试智能体，别让一次网关故障把 AI 能力整体打掉
-  try { return await agents.chat(messages, { purpose, timeoutMs: Math.max(timeoutMs, 60000) }); }
-  catch (e) { throw new Error(errors.join(' | ') + ' | 智能体后端：' + e.message); }
+  // 渠道全挂：仅在显式开启 CLI 兜底时才试智能体，否则把错误抛给上层降级
+  if (load().cliFallback) {
+    try { return await agents.chat(messages, { purpose, timeoutMs: Math.max(timeoutMs, 60000) }); }
+    catch (e) { throw new Error(errors.join(' | ') + ' | 智能体后端：' + e.message); }
+  }
+  throw new Error(errors.join(' | '));
 }
 
 async function test(id) {
@@ -270,12 +277,20 @@ async function test(id) {
   return result;
 }
 
-/** 兼容旧调用：没有渠道时若有可用智能体，也算「有 AI 能力」 */
+/** 兼容旧调用：没有渠道时若显式开启 CLI 兜底且有可用智能体，才算「有 AI 能力」 */
 function activeProvider() {
   const c = candidatesFor('default');
   if (c.length) return c[0].p;
+  if (!load().cliFallback) return null;
   const backends = agents.candidates();
   return backends.length ? { id: 'agent:' + backends[0].id, name: backends[0].name, protocol: 'agent-cli' } : null;
 }
 
-module.exports = { FILE, PROTOCOLS, PURPOSES, providers, agents, publicView, upsert, remove, setRoute, setFallback, discover, chat, test, activeProvider, resolveKey };
+function setCliFallback(on) {
+  const m = load();
+  m.cliFallback = !!on;
+  save(m);
+  return publicView();
+}
+
+module.exports = { FILE, PROTOCOLS, PURPOSES, providers, agents, publicView, upsert, remove, setRoute, setFallback, setCliFallback, discover, chat, test, activeProvider, resolveKey };

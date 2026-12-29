@@ -252,7 +252,7 @@ const routes = {
   },
 
   'POST /api/send': (url, body) => {
-    const item = sender.enqueue({ chat: body && body.chat, text: body && body.text, source: (body && body.source) || 'manual', expectTs: body && body.expectTs });
+    const item = sender.enqueue({ chat: body && body.chat, text: body && body.text, source: (body && body.source) || 'manual', expectTs: body && body.expectTs, raw: !!(body && body.raw), notice: !!(body && body.notice) });
     return { ok: true, item };
   },
 
@@ -269,7 +269,8 @@ const routes = {
     return Object.assign({}, st, {
       live: sync.readState(), config: config.load(),
       platform: process.platform,
-      capabilities: { keyCapture: process.platform === 'darwin', computerUse: process.platform === 'darwin' },
+      container: process.env.WX_CONTAINER_NAME || null,
+      capabilities: { keyCapture: process.platform === 'darwin', computerUse: process.platform === 'darwin' || process.env.WX_CONTAINER === '1' },
       server: { startedAt: STARTED, port: PORT, liveInterval: LIVE_OFF ? 0 : LIVE_INTERVAL },
     });
   },
@@ -412,12 +413,21 @@ const routes = {
   'POST /api/models/route': (url, body) => ({ ok: true, models: models.setRoute(body && body.purpose, body && body.provider, body && body.model) }),
 
   'POST /api/models/fallback': (url, body) => ({ ok: true, models: models.setFallback((body && body.ids) || []) }),
+  'POST /api/models/clifallback': (url, body) => ({ ok: true, models: models.setCliFallback(body && body.on) }),
 
   'POST /api/models/discover': async (url, body) => await models.discover(body && body.id),
 
   'POST /api/models/test': async (url, body) => await models.test(body && body.id),
 
   'GET /api/media': (url) => media.resolve(url.searchParams.get('chat'), Number(url.searchParams.get('ts'))),
+  'GET /api/msglink': (url) => {
+    const raw = media.rawMessage(url.searchParams.get('chat'), Number(url.searchParams.get('ts')));
+    if (!raw || !raw.xml) return { url: '', title: '' };
+    const u = (raw.xml.match(/<url>([\s\S]*?)<\/url>/) || [])[1] || '';
+    const t = (raw.xml.match(/<title>([\s\S]*?)<\/title>/) || [])[1] || '';
+    const dec = (s) => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").trim();
+    return { url: dec(u), title: dec(t) };
+  },
 
   'POST /api/summarize': async (url, body) => await summarize.summarize(body && body.chat, {
     days: Number(body && body.days) || 7, limit: Number(body && body.limit) || 400, useModel: !!(body && body.useModel),
@@ -439,7 +449,11 @@ const routes = {
     const rep = paths.readJson(path.join(DATA, 'replies.json'), { items: [], stats: {} });
     const status = url.searchParams.get('status') || 'pending';
     const cat = url.searchParams.get('category') || '';
+    const now = Math.floor(Date.now() / 1000);
+    const maxWait = config.load().need.maxWaitHours * 3600;
     let items = (rep.items || []).filter(i => status === 'all' ? true : i.status === status);
+    // 超过跟进时限仍无响应的待处理项不再跟进；已处理/已忽略的历史保留
+    items = items.filter(i => i.status !== 'pending' || now - i.ts <= maxWait);
     if (cat) items = items.filter(i => i.category === cat);
     const rank = { 高: 0, 中: 1, 低: 2 };
     items.sort((a, b) => (rank[a.urgency] - rank[b.urgency]) || (b.waited - a.waited));
@@ -503,6 +517,33 @@ const routes = {
   'POST /api/manage/chat': (url, body) => {
     const r = manage.patchOne('chat', body && body.username, body && body.patch);
     return { ok: true, saved: r, rebuild: rebuildNow() };
+  },
+
+  // 迁移只带消息不带群名：读该群近期消息让模型起候选中文名，人工确认后才落库
+  'POST /api/chat/rename-suggest': async (url, body) => {
+    const u = String((body && body.chat) || '');
+    if (!u) return { error: '缺少会话' };
+    const models = require('../core/models');
+    if (!models.activeProvider()) return { error: '先在设置里配置一个模型，再让 AI 建议群名' };
+    const db = store();
+    let rows = [];
+    try {
+      rows = db.prepare("SELECT sender, text FROM msg WHERE chat = ? AND kind IN ('text','quote') AND text != '' ORDER BY ts DESC LIMIT 40").all(u);
+    } finally { db.close(); }
+    if (!rows.length) return { error: '这个会话还没有文本消息，AI 无从判断；可手动命名' };
+    const sample = rows.reverse().map(r => r.text.slice(0, 120)).join('\n');
+    const out = await models.chat([
+      { role: 'system', content: '你是微信群命名助手。根据群内近期消息推断群的用途/成员构成，给出一个简洁准确的中文群名（不超过 20 字，不要引号不要解释）。只输出 JSON：{"name":"...","reason":"一句话依据"}' },
+      { role: 'user', content: '群近期消息：\n' + sample },
+    ], { purpose: 'summary', maxTokens: 200 });
+    const txt = String((out && out.text) || out || '');
+    const m = txt.match(/\{[\s\S]*\}/);
+    try {
+      const j = JSON.parse(m ? m[0] : txt);
+      return { name: String(j.name || '').slice(0, 60), reason: String(j.reason || '').slice(0, 200) };
+    } catch (e) {
+      return { name: txt.replace(/["\n]/g, '').slice(0, 60), reason: '' };
+    }
   },
 
   'POST /api/manage/contact': (url, body) => {
@@ -888,9 +929,12 @@ function startWorker() {
   };
   setTimeout(run, 3000);
   timer = setInterval(run, LIVE_INTERVAL * 1000);
+  setInterval(() => { try { plugins.tick(); } catch (e) { /* 插件节拍失败不阻塞 */ } }, 10000);
 }
 
 function main() {
+  // 主实例（无显式 WX_DATA）恢复活动账号；演示等显式数据目录的实例不参与热切换
+  if (!process.env.WX_DATA) require('../core/active').init();
   server.listen(PORT, HOST, () => {
     console.log(JSON.stringify({ listening: `http://${HOST}:${PORT}`, liveInterval: LIVE_OFF ? 0 : LIVE_INTERVAL, web: WEB }));
     if (fs.existsSync(path.join(DATA, 'wechat.sqlite'))) startWorker();

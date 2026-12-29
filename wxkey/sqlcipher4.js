@@ -13,8 +13,8 @@
  *   mac_key  = PBKDF2-SHA512(aes_key, file_salt ^ 0x3a, 2, 32)
  *   HMAC-SHA512(mac_key, 密文 || IV || pgno_le32) == 页尾 HMAC
  *
- * 已知边界：只解主库，不合并 -wal（WCDB 帧结构非标准）。因此「新消息可见」取决于微信自身
- * checkpoint 时机；需要即时可见时应先让微信把 wal 落盘（详见 README 的时效说明）。
+ * 已知边界：WAL 回放带门禁启用（quick_check + Msg 表数 + TimeStamp 不旧于主库），
+ * 门禁不过回退主库；微信未 checkpoint 且门禁不过时最新消息暂不可见（宁旧勿错）。
  */
 const crypto = require('crypto');
 const fs = require('fs');
@@ -123,13 +123,90 @@ function decryptDb(dbBuf, aesKey) {
   return out;
 }
 
+/* WAL 回放：WCDB 新消息/迁移先写 -wal，checkpoint 前主库看不到。
+   帧页与主库同加密格式，逐帧 HMAC 校验后按 pgno 覆盖进主库镜像；
+   顺序应用、后帧胜，故 checkpoint 前的旧帧即使残留也只会重现已被落盘的同份数据。
+   以最后一个 commit 帧（dbsize>0）截断库大小。 */
+function decryptDbWithWal(dbBuf, walBuf, aesKey) {
+  const base = decryptDb(dbBuf, aesKey);
+  if (!walBuf || walBuf.length < 32 + 24 + PAGE) return base;
+  const magic = walBuf.readUInt32BE(0);
+  if (magic !== 0x377f0682 && magic !== 0x377f0683) return base;
+  const pageSize = walBuf.readUInt32BE(8);
+  if (pageSize !== PAGE) return base;
+  // WCDB 帧 salt 与头不一致的帧是 checkpoint 前旧帧：回放会语义回退（结构合法但数据变旧），必须跳过。
+  // 代价：salt 与头一致的新帧才合并；客户端未 checkpoint 的最新消息暂不可见（宁旧勿错）。
+  const hSalt1 = walBuf.readUInt32BE(16), hSalt2 = walBuf.readUInt32BE(20);
+  const v = verifyKey(dbBuf, aesKey);
+  const frames = [];
+  let commitBytes = 0, need = base.length;
+  for (let off = 32; off + 24 + PAGE <= walBuf.length; off += 24 + PAGE) {
+    const pgno = walBuf.readUInt32BE(off);
+    const dbsize = walBuf.readUInt32BE(off + 4);
+    if (pgno < 1) continue;
+    if (walBuf.readUInt32BE(off + 8) !== hSalt1 || walBuf.readUInt32BE(off + 12) !== hSalt2) continue;
+    const frame = walBuf.slice(off + 24, off + 24 + PAGE);
+    if (!verifyPage(frame, 0, aesKey, v.macKey, pgno)) continue;
+    frames.push({ pgno, frame });
+    need = Math.max(need, pgno * PAGE);
+    if (dbsize > 0) commitBytes = dbsize * PAGE;
+  }
+  if (!frames.length) return base;
+  need = Math.max(need, commitBytes);
+  const out = need > base.length ? Buffer.concat([base, Buffer.alloc(need - base.length)]) : base;
+  for (const { pgno, frame } of frames) {
+    const dec = decryptPage(frame, 0, aesKey, v.macKey, pgno);
+    const dest = (pgno - 1) * PAGE;
+    if (pgno === 1) dec.copy(out, dest + SALT);
+    else dec.copy(out, dest);
+  }
+  if (commitBytes > 0 && commitBytes <= out.length) return out.slice(0, commitBytes);
+  return out;
+}
+
+/* 完整性门禁：WAL 回放候选必须 quick_check 通过、Msg 表不少于主库、TimeStamp 不旧于主库，
+   否则回退主库（宁旧勿错）。历史「语义回退丢消息」靠这三条可测门禁挡。 */
+function walGates(candBuf, baseBuf) {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const { DatabaseSync } = require('node:sqlite');
+  const stats = (buf) => {
+    const p = path.join(os.tmpdir(), 'wx-walgate-' + process.pid + '-' + Math.random().toString(36).slice(2) + '.db');
+    fs.writeFileSync(p, buf, { mode: 0o600 });
+    try {
+      const c = new DatabaseSync(p, { readOnly: true });
+      try {
+        const chk = c.prepare('PRAGMA quick_check').get();
+        const ok = chk && Object.values(chk)[0] === 'ok';
+        const tables = c.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE name LIKE 'Msg_%'").get().n;
+        let ts = 0;
+        try { ts = Number(Object.values(c.prepare('SELECT * FROM TimeStamp LIMIT 1').get() || {})[0]) || 0; } catch (e) {}
+        return { ok, tables, ts };
+      } finally { c.close(); }
+    } finally { try { fs.unlinkSync(p); } catch (e) {} }
+  };
+  try {
+    const a = stats(candBuf), b = stats(baseBuf);
+    return a.ok && a.tables >= b.tables && a.ts >= b.ts;
+  } catch (e) { return false; }
+}
+
 function decryptFile(inPath, outPath, aesKey) {
   const buf = fs.readFileSync(inPath);
-  const plain = decryptDb(buf, aesKey);
+  let plain = decryptDb(buf, aesKey);
+  let walUsed = false;
+  const walPath = inPath + '-wal';
+  if (fs.existsSync(walPath)) {
+    try {
+      const cand = decryptDbWithWal(buf, fs.readFileSync(walPath), aesKey);
+      if (cand.length >= plain.length && walGates(cand, plain)) { plain = cand; walUsed = true; }
+    } catch (e) { /* 回放失败回退主库 */ }
+  }
   const tmp = outPath + '.tmp-' + process.pid;
   fs.writeFileSync(tmp, plain, { mode: 0o600 });
   fs.renameSync(tmp, outPath);
-  return { bytes: plain.length, pages: plain.length / PAGE };
+  return { bytes: plain.length, pages: plain.length / PAGE, wal: walUsed };
 }
 
 /* ---------------- 自测：构造 → 加密 → 解密 → 比对（不碰微信） ---------------- */
@@ -181,7 +258,7 @@ function selftest() {
 
 module.exports = {
   PAGE, RESERVE, IVSZ, HMACSZ, SALT, CONTENT, DEFAULT_ROUNDS, MAGIC,
-  deriveAesKey, deriveMacKey, verifyKey, verifyPage, decryptDb, decryptFile, selftest,
+  deriveAesKey, deriveMacKey, verifyKey, verifyPage, decryptDb, decryptDbWithWal, decryptFile, selftest,
 };
 
 if (require.main === module && process.argv[2] === 'selftest') selftest();

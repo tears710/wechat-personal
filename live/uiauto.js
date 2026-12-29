@@ -13,9 +13,12 @@ const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
 const paths = require('../wxkey/paths');
 
-/** ComputerUse 走 macOS 的 screencapture / Vision / CGEvent，其他平台直接说清楚 */
+// 容器账号实例（WX_CONTAINER=1）走 Linux 容器原语；OCR/行匹配/会话校验共享
+const CT = () => process.env.WX_CONTAINER === '1' ? require('./uiauto-container') : null;
+
+/** ComputerUse 走 macOS 的 screencapture / Vision / CGEvent，或 Linux 容器 xdotool；其他平台直接说清楚 */
 function requireMacos() {
-  if (process.platform === 'darwin') return;
+  if (CT() || process.platform === 'darwin') return;
   throw new Error('自动填草稿依赖 macOS 辅助功能与 Vision OCR，当前平台 ' + process.platform + ' 不支持。回复建议仍可用，手动复制即可。');
 }
 
@@ -40,12 +43,14 @@ function osa(...lines) {
 }
 
 function screenBounds() {
+  if (CT()) return CT().screenBounds();
   const s = osa('tell application "Finder" to get bounds of window of desktop');
   const [x1, y1, x2, y2] = s.split(',').map(n => Number(n.trim()));
   return { w: x2 - x1, h: y2 - y1 };
 }
 
 function wechatWindow() {
+  if (CT()) return CT().wechatWindow();
   const s = osa('tell application "System Events" to tell process "WeChat" to get {position, size} of window "微信"');
   const [x, y, w, h] = s.split(',').map(n => Number(n.trim()));
   return { x, y, w, h };
@@ -62,6 +67,7 @@ function pruneShots(keep = 200) {
 }
 
 function capture(tag, rect) {
+  if (CT()) return CT().capture(tag, rect);
   paths.ensureDir(SHOT_DIR);
   const file = path.join(SHOT_DIR, `${Date.now()}-${tag || 'shot'}.png`);
   const args = ['-x', '-o'];
@@ -129,7 +135,15 @@ function findChatRow(rows, name, win) {
   };
   const inWindow = (r) => !win || (r.x >= win.x - 4 && r.x + r.w <= win.x + win.w + 4 && r.y >= win.y - 4 && r.y <= win.y + win.h + 4);
 
-  const candidates = rows.filter(r => rowMatches(r.text, name) && inWindow(r) && (!win || r.y > win.y + 45));
+  // Linux 版群头像会被 OCR 成中文前缀（如「甜器」）；已在「群聊/联系人」分区内的行放宽前缀限制，
+  // 分区上下文本身已消歧；分区外的行仍守严格规则防误配
+  const looseMatch = (text, name) => {
+    const t = squash(text), n = squash(name);
+    return !!n && (t === n || (t.endsWith(n) && t.length - n.length <= 4));
+  };
+  const candidates = rows.filter(r =>
+    (rowMatches(r.text, name) || (kindAt(r.y) === 'target' && looseMatch(r.text, name)))
+    && inWindow(r) && (!win || r.y > win.y + 45));
   if (!candidates.length) return null;
 
   const good = candidates.filter(r => kindAt(r.y) !== 'web' && kindAt(r.y) !== 'history');
@@ -143,6 +157,7 @@ function findChatRow(rows, name, win) {
 }
 
 function click(x, y) {
+  if (CT()) return CT().click(x, y);
   ensureFront();
   ensureBuilt(CLICK_BIN, 'click');
   const r = spawnSync(CLICK_BIN, [String(Math.round(x)), String(Math.round(y))], { encoding: 'utf8' });
@@ -151,30 +166,36 @@ function click(x, y) {
 }
 
 function press(key, modifiers) {
+  if (CT()) return CT().press(key, modifiers);
   ensureFront();
   const mod = modifiers ? ` using {${modifiers.map(m => m + ' down').join(', ')}}` : '';
   osa(`tell application "System Events" to keystroke "${key}"${mod}`);
 }
 
 function keyCode(code) {
+  if (CT()) return CT().keyCode(code);
   ensureFront();
   osa(`tell application "System Events" to key code ${code}`);
 }
 
 function setClipboard(text) {
+  if (CT()) return CT().setClipboard(text);
   const p = spawnSync('pbcopy', { input: text });
   if (p.status !== 0) throw new Error('pbcopy 失败');
 }
 function getClipboard() {
+  if (CT()) return CT().getClipboard();
   return spawnSync('pbpaste', { encoding: 'utf8' }).stdout || '';
 }
 
 function frontmost() {
+  if (CT()) return CT().frontmost();
   return osa('tell application "System Events" to get name of first application process whose frontmost is true');
 }
 
 /** 按键必须发给微信：先确认它在最前，抢不回来就报错而不是乱发 */
 function ensureFront(tries = 6) {
+  if (CT()) return CT().ensureFront();
   requireMacos();
   for (let i = 0; i < tries; i++) {
     if (frontmost() === 'WeChat') return true;
@@ -187,6 +208,7 @@ function ensureFront(tries = 6) {
 }
 
 function activateWeChat() {
+  if (CT()) return CT().activateWeChat();
   osa('tell application "WeChat" to activate');
   try { osa('tell application "System Events" to tell process "WeChat" to perform action "AXRaise" of window "微信"'); } catch (e) {}
   sleep(400);
@@ -195,6 +217,7 @@ function activateWeChat() {
 
 /** 打开搜索并输入会话名（不回车，避免误触网页搜索） */
 function searchFor(name) {
+  if (CT()) return CT().searchFor(name);
   activateWeChat();
   // 整段放进一个 osascript 进程：跨进程发键会被焦点切换打断
   const safe = String(name).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
@@ -224,14 +247,183 @@ function closeSidePanel() {
   return true;
 }
 
-/** 打开会话：搜索 → OCR 定位分区内的行 → 点击 → 校验标题 */
-function openChat(name, { verify = true } = {}) {
-  closeSidePanel();
-  searchFor(name);
+/** 备选搜索词按 username 直取（重名时按显示名反查会拿错人）：alias/nick */
+function altNames(username) {
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(path.join(paths.DATA, 'wechat.sqlite'), { readOnly: true });
+    try {
+      const r = db.prepare('SELECT alias, nick FROM contact WHERE username = ?').get(username);
+      if (!r) return [];
+      return [r.alias, r.nick].filter(Boolean);
+    } finally { db.close(); }
+  } catch (e) { return []; }
+}
+
+function chatMeta(username) {
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(path.join(paths.DATA, 'wechat.sqlite'), { readOnly: true });
+    try {
+      const c = db.prepare('SELECT name, members, is_group FROM chat WHERE username = ?').get(username);
+      if (!c) return null;
+      const ct = db.prepare('SELECT nick, alias FROM contact WHERE username = ?').get(username) || {};
+      // 客户端标题可能显示备注/昵称/微信号任一（Linux 实测显示昵称），校验集取并集
+      c.names = [c.name, ct.nick, ct.alias].filter(Boolean);
+      return c;
+    } finally { db.close(); }
+  } catch (e) { return null; }
+}
+
+/** 标题里的成员数：群重名时靠它消歧（store.members 对照） */
+function titleMembers(rows, win, band) {
+  const t = rows.find(r => r.y >= win.y - 2 && r.y <= win.y + band && r.x > win.x + 250 && r.x < win.x + 700);
+  if (!t) return null;
+  const m = t.text.match(/[(（](\d+)[)）]/);
+  return { text: t.text, n: m ? Number(m[1]) : null };
+}
+
+/** 搜索后本地分区异步出现：轮询截图直到谓词命中（最多 ~3s），返回最后一次 rows */
+function searchRows(q, pred) {
+  searchFor(q);
   const win = wechatWindow();
-  const shot = capture('search', win);
-  const rows = rowsOf(shot);
-  const hit = findChatRow(rows, name, win);
+  let shot = capture('search', win);
+  let rows = rowsOf(shot);
+  for (let i = 0; i < 5 && !pred(rows); i++) {
+    sleep(550);
+    shot = capture('search-wait', win);
+    rows = rowsOf(shot);
+  }
+  return { win, shot, rows };
+}
+
+/** 内容指纹校验：会话区 OCR 命中该 username 近期消息文本 → 身份确认（短名/重名时标题 OCR 不可靠） */
+function contentMatches(username, rows, win) {
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(path.join(paths.DATA, 'wechat.sqlite'), { readOnly: true });
+    let probes = [];
+    try {
+      probes = db.prepare("SELECT text FROM msg WHERE chat = ? AND kind IN ('text','quote') AND text != '' ORDER BY ts DESC LIMIT 5").all(username)
+        .map(r => Array.from(r.text.replace(/\s+/g, '')).slice(0, 12).join('')).filter(p => p.length >= 6);
+    } finally { db.close(); }
+    if (!probes.length) return false;
+    const body = rows.filter(r => r.y > win.y + 80 && r.x > win.x + 280).map(r => r.text.replace(/\s+/g, '')).join('');
+    return probes.some(p => body.includes(p));
+  } catch (e) { return false; }
+}
+
+/** 会话列表内容指纹定位：列表行副标题=最后一条消息，与 store 近期消息匹配后点击。
+    不依赖搜索索引/alias/群名，重名免疫。逐屏下翻直到命中或翻完。 */
+function openBySessionList(username) {
+  const meta = chatMeta(username);
+  let probes = [];
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(path.join(paths.DATA, 'wechat.sqlite'), { readOnly: true });
+    try {
+      probes = db.prepare("SELECT text FROM msg WHERE chat = ? AND kind IN ('text','quote') AND text != '' ORDER BY ts DESC LIMIT 3").all(username)
+        .map(r => Array.from(r.text.replace(/\s+/g, '')).slice(0, 12).join('')).filter(p => p.length >= 6);
+    } finally { db.close(); }
+  } catch (e) {}
+  if (!probes.length) return { ok: false, reason: 'no_probe' };
+  if (process.env.WX_DEBUG) console.error('[list] probes', JSON.stringify(probes), 'data', paths.DATA);
+  const win = wechatWindow();
+  keyCode(53); sleep(200);
+  let prevSig = '';
+  for (let page = 0; page < 30; page++) {
+    const shot = capture('list', win);
+    const rows = rowsOf(shot).filter(r => r.x < win.x + 300 && r.y > win.y + 60);
+    const sig = rows.map(r => r.text).join('|');
+    if (process.env.WX_DEBUG) console.error('[list]', page, rows.slice(0, 6).map(r => r.text).join(' | '));
+    for (const r of rows) {
+      const t = r.text.replace(/\s+/g, '');
+      if (probes.some(p => t.includes(p))) {
+        if (process.env.WX_DEBUG) console.error('[list] hit', r.text, r.y);
+        click(win.x + 160, r.y - 8);
+        sleep(900);
+        const shot2 = capture('opened-list', win);
+        const rows2 = rowsOf(shot2);
+        if (contentMatches(username, rows2, win)) return { ok: true, section: 'list', shot: shot.file, verifyShot: shot2.file };
+        const tm = titleMembers(rows2, win, 60);
+        const stripped = tm ? tm.text.replace(/[（(]\d+[)）]\s*$/, '') : '';
+        if (tm && (meta ? meta.names : []).some(n => rowMatches(stripped, n))) return { ok: true, section: 'list', shot: shot.file, verifyShot: shot2.file };
+      }
+    }
+    if (sig === prevSig) break;
+    prevSig = sig;
+    click(win.x + 160, win.y + 500);
+    if (CT()) CT().wheel(3);
+    else keyCode(121); // PageDown
+    sleep(500);
+  }
+  return { ok: false, reason: 'row_not_found' };
+}
+
+/**
+ * 容器确定性开会话：唯一键（微信号）搜索 → 分区标题锚定首行点击（不 OCR 会话名）→ 标题/成员数校验。
+ * 群用群名搜索 + 成员数消歧重名；校验不过逐行下移重试，仍不过则中止（绝不盲发）。
+ */
+function openById(name, username) {
+  const dbg = (...a) => { if (process.env.WX_DEBUG) console.error('[openById]', ...a); };
+  const meta = chatMeta(username);
+  dbg('meta', meta && meta.names, meta && meta.members);
+  const isGroup = meta ? !!meta.is_group : /@chatroom$/.test(username);
+  const alts = isGroup ? [name] : altNames(username);
+  const queries = isGroup ? [name] : (alts.length ? alts : [name]);
+  dbg('queries', queries);
+  const band = 60;
+  for (const q of queries) {
+    closeSidePanel();
+    const { win, shot, rows } = searchRows(q, rs => rs.some(r => /^(联系人|群聊|最常使用)$/.test(squash(r.text)) && r.y > 40));
+    const header = rows.find(r => /^(联系人|群聊|最常使用)$/.test(squash(r.text)) && r.y > win.y + 40);
+    dbg('q', q, 'header', header && header.y);
+    if (!header) { dbg('rows', rows.filter(r => r.y < 200).map(r => r.text + '@' + Math.round(r.y)).join(' | ')); continue; }
+    for (let step = 0; step < 4; step++) {
+      const y = header.y + 53 + step * 54;
+      click(win.x + 160, y);
+      let tm = null, contentOk = false, shot2 = null, rows2 = [];
+      for (let t = 0; t < 4; t++) {
+        sleep(t ? 450 : 900);
+        shot2 = capture('opened-id', win);
+        rows2 = rowsOf(shot2);
+        tm = titleMembers(rows2, win, band);
+        contentOk = contentMatches(username, rows2, win);
+        if (tm || contentOk) break;
+      }
+      const stripped = tm ? tm.text.replace(/[（(]\d+[)）]\s*$/, '') : '';
+      const nameOk = tm && (meta ? meta.names : [name]).some(n => rowMatches(stripped, n));
+      const membersOk = !isGroup || !meta || !meta.members || tm.n === null || tm.n === meta.members;
+      dbg('step', step, 'title', tm && tm.text, 'nameOk', nameOk, 'contentOk', contentOk, 'membersOk', membersOk);
+      if (contentOk || (nameOk && membersOk)) return { ok: true, section: 'id', shot: shot.file, verifyShot: shot2.file };
+      if (nameOk && !membersOk) continue; // 重名群：下移一行再校验
+      // 标题都不是目标：可早点下一行（首行锚定偶尔偏）
+    }
+    keyCode(53);
+  }
+  return { ok: false, reason: 'row_not_found' };
+}
+
+/** 打开会话：搜索 → OCR 定位分区内的行 → 点击 → 校验标题 */
+function openChat(name, { verify = true, username } = {}) {
+  if (CT() && username) {
+    const byList = openBySessionList(username);
+    if (byList.ok) return byList;
+    const byId = openById(name, username);
+    if (byId.ok || byId.reason !== 'row_not_found') return byId;
+  }
+  closeSidePanel();
+  let { win, shot, rows } = searchRows(name, rs => !!findChatRow(rs, name, wechatWindow()));
+  let hit = findChatRow(rows, name, win);
+  // Linux 客户端搜索不索引备注：显示名搜不到时改用 alias/nick/wxid 重试（标题仍按显示名校验）
+  if (!hit) {
+    for (const alt of (username ? altNames(username) : [])) {
+      const r2 = searchRows(alt, rs => !!findChatRow(rs, alt, wechatWindow()) || !!findChatRow(rs, name, wechatWindow()));
+      win = r2.win; shot = r2.shot; rows = r2.rows;
+      hit = findChatRow(rows, alt, win) || findChatRow(rows, name, win);
+      if (hit) break;
+    }
+  }
   if (!hit) {
     keyCode(53); // Esc 收起搜索
     return { ok: false, reason: 'row_not_found', shot: shot.file, candidates: rows.filter(r => norm(r.text).includes(norm(name))).map(r => norm(r.text)).slice(0, 8) };
@@ -245,15 +437,20 @@ function openChat(name, { verify = true } = {}) {
   const shot2 = capture('opened', win);
   const rows2 = rowsOf(shot2);
   // 会话标题只认「聊天区顶部窄条」：左侧是会话列表，右侧可能挂着搜一搜面板，都不算
-  const titleOk = rows2.some(r => rowMatches(r.text, name)
-    && r.y >= win.y - 2 && r.y <= win.y + 42
-    && r.x > win.x + 250 && r.x < win.x + 700);
+  // Linux 版标题带成员数后缀「群名 (9)」，先剥掉再匹配；标题栏也比 Mac 略高
+  const titleBand = CT() ? 60 : 42;
+  const acceptNames = username ? ((chatMeta(username) || {}).names || [name]) : [name];
+  const titleOk = rows2.some(r => acceptNames.some(n => rowMatches(r.text.replace(/[（(]\d+[)）]\s*$/, ''), n))
+    && r.y >= win.y - 2 && r.y <= win.y + titleBand
+    && r.x > win.x + 250 && r.x < win.x + 700)
+    || (username && contentMatches(username, rows2, win));
   if (!titleOk) { keyCode(53); sleep(200); }
   return { ok: titleOk, section: hit.section, shot: shot.file, verifyShot: shot2.file, reason: titleOk ? null : 'title_mismatch' };
 }
 
 /** 在当前会话输入草稿（不发送） */
 function typeDraft(text) {
+  if (CT()) return CT().typeDraft(text);
   ensureFront();
   const safe = String(text).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
   osa(`set the clipboard to "${safe}"`, 'tell application "System Events" to keystroke "v" using command down', 'delay 0.4');
@@ -261,14 +458,15 @@ function typeDraft(text) {
 
 /** 回车发送——只有 sender 的闸门放行后才会调用 */
 function pressSend() {
+  if (CT()) CT().dismissLogout();
   keyCode(36);
   sleep(500);
 }
 
 /** 打开会话并把草稿填进输入框，不发送——最后一下回车留给人 */
-function openAndFill(name, text) {
+function openAndFill(name, text, opts) {
   requireMacos();
-  const opened = openChat(name);
+  const opened = openChat(name, opts);
   if (!opened.ok) return { ok: false, reason: opened.reason || 'open_failed', shot: opened.verifyShot || opened.shot };
   typeDraft(text);
   const shot = capture('filled', wechatWindow());

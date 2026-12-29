@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script>try{if(localStorage.getItem('wx.theme')==='dark')document.documentElement.classList.add('dark')}catch(e){}</script>
 <title>个人数据台</title>
 <link rel="icon" type="image/svg+xml" href="/mark.svg">
 <link rel="stylesheet" href="/tokens.css">
@@ -11,11 +12,9 @@
 <body>
 <div id="root"><div class="auth-wrap"><div class="empty"><b>加载中…</b></div></div></div>
 <div class="scrim" id="scrim" hidden></div>
-<aside class="drawer" id="drawer" hidden aria-label="管理面板"></aside>
+<aside class="drawer" id="drawer" hidden role="dialog" aria-modal="true" aria-label="管理面板"></aside>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="/vendor/g6.min.js"></script>
 <script src="/icons.js"></script>
-<script src="/graph.js"></script>
 <script src="/app.js"></script>
 <script src="/plugins.js"></script>
 </body>

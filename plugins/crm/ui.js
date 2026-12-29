@@ -96,7 +96,7 @@
     const items = [
       ['inbox', 'Inbox', '线索收件箱'], ['stream', 'GitBranch', '推断流'], ['board', 'Zap', '商机看板'],
       ['quote', 'Tag', '报价单'], ['calendar', 'Clock', '档期日历'], ['customers', 'Users', '客户'],
-      ['receivable', 'Activity', '应收账款'], ['cases', 'BookOpen', '案例库'],
+      ['receivable', 'Activity', '应收账款'], ['cases', 'BookOpen', '案例库'], ['notify', 'Bell', '群通知'],
     ];
     panel.innerHTML = `
       <div class="panel-head">
@@ -110,7 +110,7 @@
       </div>`;
     $$('[data-crm]', panel).forEach(b => b.onclick = () => { C.sub = b.dataset.crm; renderTab(); });
 
-    const V = { inbox: vInbox, stream: vStream, board: vBoard, quote: vQuote, calendar: vCalendar, customers: vCustomers, receivable: vReceivable, cases: vCases };
+    const V = { inbox: vInbox, stream: vStream, board: vBoard, quote: vQuote, calendar: vCalendar, customers: vCustomers, receivable: vReceivable, cases: vCases, notify: vNotify };
     await (V[C.sub] || vInbox)(body, d);
   }
 
@@ -719,6 +719,480 @@
     });
   }
 
+
+  /* ================= 群通知（方向 A · 分栏工作台） ================= */
+  const N = { cat: '客户群', stage: '', q: '', active: true, sel: new Set(), tplId: null, body: '', fix: {}, overrides: {}, open: new Set(), groups: [], tpls: [], audiences: [], tasks: [], taskId: null, pollTimer: null, lastSig: '', inited: false };
+
+  function nStyle() {
+    if (document.getElementById('crmNotifyStyle')) return;
+    const st = document.createElement('style');
+    st.id = 'crmNotifyStyle';
+    st.textContent = `
+.crm-ws { display: grid; grid-template-columns: 360px 1fr; gap: 12px; align-items: start; }
+.crm-pane { display: flex; flex-direction: column; min-height: 0; }
+.crm-pane-h { padding: 11px 14px 9px; border-bottom: 1px solid var(--surface-border); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.crm-pane-b { overflow-y: auto; max-height: calc(100dvh - 320px); min-height: 200px; }
+.crm-pane-f { padding: 9px 14px; border-top: 1px solid var(--surface-border); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.crm-grow { display: grid; grid-template-columns: 20px 1fr auto; gap: 9px; align-items: start; padding: 9px 14px; border-bottom: 1px solid var(--surface-border); cursor: pointer; }
+.crm-grow:hover { background: var(--surface-hover); }
+.crm-grow.sel { background: color-mix(in oklab, var(--brand) 6%, var(--surface)); }
+.crm-grow input[type=checkbox] { width: 14px; height: 14px; margin-top: 3px; accent-color: var(--brand); cursor: pointer; }
+.crm-grow .gn { font-weight: 550; font-size: var(--text-label); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.crm-grow .gm { font-size: var(--text-micro); color: var(--faint-foreground); margin-top: 2px; }
+.crm-grow .gr { text-align: right; font-size: var(--text-micro); color: var(--muted-foreground); }
+.crm-tplchips { display: flex; gap: 6px; flex-wrap: wrap; }
+.crm-tplchips button { height: 25px; padding: 0 10px; border-radius: var(--radius-pill); border: 1px solid var(--surface-border); background: var(--surface); color: var(--muted-foreground); font: 500 var(--text-caption)/1 var(--font-ui); cursor: pointer; }
+.crm-tplchips button.on { background: color-mix(in oklab, var(--brand) 12%, transparent); border-color: color-mix(in oklab, var(--brand) 35%, var(--border)); color: var(--brand); }
+.crm-varchips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 7px; align-items: center; }
+.crm-varchips button { height: 21px; padding: 0 8px; border-radius: 6px; border: 1px dashed color-mix(in oklab, var(--brand) 40%, var(--border)); background: color-mix(in oklab, var(--brand) 6%, transparent); color: var(--brand); font: 500 var(--text-micro)/1 var(--font-mono); cursor: pointer; }
+.crm-pv { border-bottom: 1px solid var(--surface-border); }
+.crm-pv-h { display: flex; align-items: center; gap: 8px; padding: 8px 14px; cursor: pointer; }
+.crm-pv-h:hover { background: var(--surface-hover); }
+.crm-pv-h .gn { font-weight: 550; font-size: var(--text-label); flex: 1; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.crm-pv-b { padding: 0 14px 11px; }
+.crm-pv-text { background: var(--muted); border: 1px solid var(--surface-border); border-radius: var(--radius-lg); padding: 8px 11px; font-size: var(--text-body); line-height: 20px; white-space: pre-wrap; }
+.crm-pv-text .miss { background: color-mix(in oklab, var(--warning) 18%, transparent); color: var(--warning); border-radius: 4px; padding: 0 4px; font-weight: 600; }
+.crm-pv-text .var { color: var(--brand); }
+.crm-sendbar { display: flex; align-items: center; gap: 9px; padding: 11px 14px; border-top: 1px solid var(--surface-border); flex-wrap: wrap; }
+.crm-qitem { border: 1px solid var(--surface-border); border-radius: var(--radius-lg); padding: 9px 12px; }
+.crm-qitem .qh { display: flex; align-items: center; gap: 8px; }
+.crm-qitem .qh b { font-size: var(--text-label); flex: 1; }
+.crm-qitem .qt { margin-top: 5px; font-size: var(--text-caption); color: var(--muted-foreground); line-height: 17px; max-height: 51px; overflow: hidden; }
+.crm-qitem .qf { display: flex; gap: 6px; margin-top: 7px; align-items: center; }
+.crm-prog { height: 6px; border-radius: 3px; background: var(--surface-selected); overflow: hidden; flex: 1; }
+.crm-prog i { display: block; height: 100%; background: var(--brand); transition: width .3s ease; }
+.crm-switch { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; font-size: var(--text-caption); color: var(--muted-foreground); user-select: none; }
+.crm-switch .tr { width: 30px; height: 18px; border-radius: 9px; background: var(--surface-selected); position: relative; transition: background .15s; flex: none; }
+.crm-switch .tr::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--surface); transition: left .15s; box-shadow: 0 1px 2px rgb(0 0 0 / .2); }
+.crm-switch.on .tr { background: var(--brand); }
+.crm-switch.on .tr::after { left: 14px; }
+.crm-drawer .dh { padding: 15px 18px; border-bottom: 1px solid var(--surface-border); display: flex; align-items: center; gap: 10px; }
+.crm-drawer .db { flex: 1; overflow-y: auto; padding: 16px 18px; display: flex; flex-direction: column; gap: 11px; }
+.crm-drawer .df { padding: 12px 18px; border-top: 1px solid var(--surface-border); display: flex; gap: 8px; align-items: center; }
+`;
+    document.head.appendChild(st);
+  }
+
+  function nFiltered() {
+    return N.groups.filter(g => {
+      if (g.status === 'archived') return false;
+      if (N.cat && g.cat !== N.cat) return false;
+      if (N.stage && g.stage !== N.stage) return false;
+      if (N.active && g.m30 === 0) return false;
+      if (N.q && !g.name.includes(N.q)) return false;
+      return true;
+    });
+  }
+  function nVarVal(g, k) {
+    const fv = N.fix[g.chat] && N.fix[g.chat][k];
+    if (fv) return String(fv);
+    if (k === 'org') return g.org || g.name;
+    if (k === 'project') return g.project || '';
+    if (k === 'date') return g.slot || '';
+    if (k === 'amount') return g.amt ? Number(g.amt).toLocaleString() : '';
+    return '';
+  }
+  function nRender(g) {
+    if (N.overrides[g.chat] !== undefined) return { html: esc(N.overrides[g.chat]), missing: [] };
+    const missing = [];
+    const html = esc(N.body).replace(/\{\{(\w+)\}\}/g, (m, k) => {
+      const v = nVarVal(g, k);
+      if (!v) { missing.push(k); return `<span class="miss">⟦${k}·待补⟧</span>`; }
+      return `<span class="var">${esc(v)}</span>`;
+    });
+    return { html, missing };
+  }
+  function nCheck(g) {
+    const r = nRender(g);
+    if (r.missing.length) return { level: 'warn', why: '缺变量 ' + r.missing.join(' / ') + '，补齐后才能入队' };
+    if (g.cat !== '客户群') return { level: 'warn2', why: '非客户群，确认是否要发' };
+    return { level: 'ok', why: '' };
+  }
+  const NLVL = { ok: ['success', '通过'], warn: ['warning', '待补变量'], warn2: ['warning', '非客户群'], block: ['danger', '拦截'] };
+  const nSelGroups = () => N.groups.filter(g => N.sel.has(g.chat));
+
+  async function vNotify(body, d) {
+    nStyle();
+    let nd;
+    try { nd = await api('/api/plugin/crm/notify/bootstrap'); }
+    catch (e) { body.innerHTML = `<div class="content"><div class="card" style="padding:20px;color:var(--destructive)">群通知加载失败：${esc(e.message)}</div></div>`; return; }
+    N.groups = nd.groups; N.tpls = nd.templates; N.audiences = nd.audiences; N.tasks = nd.tasks;
+    if (!N.inited) {
+      N.inited = true;
+      if (N.tpls.length) { N.tplId = N.tpls[0].id; N.body = N.tpls[0].body; }
+    }
+    const cats = [...new Set(N.groups.map(g => g.cat))];
+    const list = nFiltered();
+    const selG = nSelGroups();
+    const checks = selG.map(g => ({ g, c: nCheck(g) }));
+    const nOk = checks.filter(x => x.c.level !== 'warn').length;
+    const nWarn = checks.filter(x => x.c.level === 'warn').length;
+    const canSend = selG.length > 0 && nWarn === 0 && N.body.trim();
+
+    body.innerHTML = `<div class="content">
+      <div class="section" style="margin-bottom:12px">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <h2 style="margin:0">群通知</h2>
+          <span class="caption muted">一份模板 × 一组项目群 · 逐群渲染 · 走发送闸门</span>
+          <span class="sp" style="flex:1"></span>
+          <button class="btn btn-sm" id="crmNHist">${icon('Clock', 13)} 历史任务</button>
+          <button class="btn btn-sm" id="crmNTplSave">${icon('Plus', 13)} 存为模板</button>
+        </div>
+      </div>
+      <div class="crm-ws">
+        <div class="card crm-pane">
+          <div class="crm-pane-h"><b style="font-size:15px">选群</b><span class="caption muted">来自群本体 · 分类/商机/活跃度</span></div>
+          <div style="padding:8px 14px;border-bottom:1px solid var(--surface-border);display:flex;flex-direction:column;gap:7px">
+            <span class="crm-fchips">${['客户群', ...cats.filter(c => c !== '客户群'), ''].map(c => `<button class="${N.cat === c ? 'on' : ''}" data-ncat="${esc(c)}">${esc(c || '全部')}</button>`).join('')}</span>
+            <div style="display:flex;gap:7px;align-items:center;flex-wrap:wrap">
+              <select class="input" id="crmNStage" style="height:26px;font-size:12px;padding:0 6px">
+                <option value="">全部阶段</option>${STAGES.map(s => `<option ${N.stage === s ? 'selected' : ''}>${s}</option>`).join('')}
+              </select>
+              <input class="input" id="crmNQ" style="height:26px;font-size:12px;flex:1;min-width:80px" placeholder="搜群名…" value="${esc(N.q)}">
+              <label class="crm-switch ${N.active ? 'on' : ''}" id="crmNActive"><span class="tr"></span>30 天活跃</label>
+            </div>
+            ${N.audiences.length ? `<div style="display:flex;gap:5px;flex-wrap:wrap">${N.audiences.map(a => `<button class="btn btn-sm" data-naud="${a.id}" title="应用命名分组">${icon('Filter', 12)} ${esc(a.name)}</button>`).join('')}</div>` : ''}
+          </div>
+          <div class="crm-pane-b" id="crmNList">
+            ${list.map(g => `
+            <div class="crm-grow ${N.sel.has(g.chat) ? 'sel' : ''}" data-nsel="${esc(g.chat)}">
+              <input type="checkbox" ${N.sel.has(g.chat) ? 'checked' : ''}>
+              <div>
+                <div class="gn">${esc(g.name)}${g.stage ? `<span class="chip" style="height:17px">${esc(g.stage)}</span>` : ''}</div>
+                <div class="gm">${esc(g.cat)}${g.project ? ' · ' + esc(g.project) : ''} · ${g.members} 人</div>
+              </div>
+              <div class="gr mono">${g.m30} 条/30天<br>${g.slot ? '档期 ' + esc(g.slot) : '无档期'}</div>
+            </div>`).join('') || '<div style="padding:24px;text-align:center;color:var(--faint-foreground)">没有匹配的群</div>'}
+          </div>
+          <div class="crm-pane-f">
+            <span class="caption">已选 <b class="mono">${N.sel.size}</b> 群</span>
+            <button class="btn btn-sm" id="crmNAll">全选当前</button>
+            <button class="btn btn-sm" id="crmNNone">清空</button>
+            <button class="btn btn-sm" id="crmNAud" style="margin-left:auto">存为分组</button>
+          </div>
+        </div>
+        <div class="card crm-pane">
+          <div class="crm-pane-h"><b style="font-size:15px">通知内容</b>
+            <span class="crm-tplchips" style="margin-left:auto">${N.tpls.map(t => `<button class="${N.tplId === t.id ? 'on' : ''}" data-ntpl="${t.id}">${esc(t.name)}</button>`).join('')}</span>
+          </div>
+          <div style="padding:11px 14px;border-bottom:1px solid var(--surface-border)">
+            <textarea class="input" id="crmNBody" style="width:100%;min-height:74px">${esc(N.body)}</textarea>
+            <div class="crm-varchips">
+              <span class="caption muted">插入变量：</span>
+              ${['org', 'date', 'amount', 'project'].map(v => `<button data-nvar="${v}">{{${v}}}</button>`).join('')}
+              <span class="micro faint" style="margin-left:auto">org=群归属 · date=档期 · amount=商机金额</span>
+            </div>
+          </div>
+          <div class="crm-pane-h"><b style="font-size:15px">逐群预览</b><span class="caption muted">${selG.length} 群 · 单群可覆写</span>
+            <button class="btn btn-sm" id="crmNExpand" style="margin-left:auto">全部展开</button></div>
+          <div class="crm-pane-b" id="crmNPv">
+            ${checks.map(({ g, c }) => nPvRow(g, c)).join('') || '<div style="padding:24px;text-align:center;color:var(--faint-foreground)">先在左侧选群</div>'}
+          </div>
+          <div class="crm-sendbar">
+            <span class="chip success">${nOk} 通过</span>
+            ${nWarn ? `<span class="chip warning">${nWarn} 待补</span>` : ''}
+            <span class="caption muted">入队后逐群确认 · 标题校验 / 读回 / 审计继承内核</span>
+            <button class="btn btn-brand" id="crmNEnqueue" style="margin-left:auto" ${canSend ? '' : 'disabled'}>入队发送（${selG.length} 群）</button>
+          </div>
+        </div>
+      </div>
+    </div>`;
+
+    $$('[data-ncat]', body).forEach(b => b.onclick = () => { N.cat = b.dataset.ncat; renderTab(); });
+    $('#crmNStage').onchange = e => { N.stage = e.target.value; renderTab(); };
+    $('#crmNQ').oninput = e => { N.q = e.target.value; nRefreshList(); };
+    $('#crmNActive').onclick = () => { N.active = !N.active; renderTab(); };
+    $$('[data-naud]', body).forEach(b => b.onclick = () => {
+      const a = N.audiences.find(x => x.id === Number(b.dataset.naud));
+      if (a && a.filter) { N.cat = a.filter.cat || ''; N.stage = a.filter.stage || ''; N.q = a.filter.q || ''; N.active = a.filter.active !== false; toast('已应用分组「' + a.name + '」'); renderTab(); }
+    });
+    $$('[data-nsel]', body).forEach(row => row.onclick = () => {
+      const id = row.dataset.nsel;
+      N.sel.has(id) ? N.sel.delete(id) : N.sel.add(id);
+      renderTab();
+    });
+    $('#crmNAll').onclick = () => { nFiltered().forEach(g => N.sel.add(g.chat)); renderTab(); };
+    $('#crmNNone').onclick = () => { N.sel.clear(); renderTab(); };
+    $('#crmNAud').onclick = async () => {
+      const name = prompt('分组名（如：本月拍摄客户群）'); if (!name) return;
+      const r = await cp('/api/plugin/crm/notify', { action: 'audience-save', name, filter: { cat: N.cat, stage: N.stage, q: N.q, active: N.active } });
+      if (!r.error) { toast('已存为命名分组'); renderTab(); }
+    };
+    $$('[data-ntpl]', body).forEach(b => b.onclick = () => {
+      const t = N.tpls.find(x => x.id === Number(b.dataset.ntpl));
+      N.tplId = t.id; N.body = t.body; N.overrides = {}; renderTab();
+    });
+    $('#crmNBody').oninput = e => { N.body = e.target.value; N.tplId = null; nRefreshPv(); };
+    $$('[data-nvar]', body).forEach(b => b.onclick = () => { N.body += ` {{${b.dataset.nvar}}}`; $('#crmNBody').value = N.body; nRefreshPv(); });
+    $('#crmNExpand').onclick = () => { nSelGroups().forEach(g => N.open.add(g.chat)); nRefreshPv(); };
+    $('#crmNTplSave').onclick = async () => {
+      const name = prompt('模板名'); if (!name) return;
+      const r = await cp('/api/plugin/crm/notify', { action: 'template-save', name, body: N.body });
+      if (!r.error) { toast('模板已保存'); renderTab(); }
+    };
+    $('#crmNHist').onclick = nOpenHist;
+    $('#crmNEnqueue').onclick = nEnqueue;
+    nBindPv(body);
+  }
+
+  function nPvRow(g, c) {
+    const r = nRender(g);
+    const [cls, label] = NLVL[c.level];
+    const open = N.open.has(g.chat);
+    return `<div class="crm-pv">
+      <div class="crm-pv-h" data-nopen="${esc(g.chat)}">
+        <span style="color:var(--faint-foreground)">${open ? '▾' : '▸'}</span>
+        <span class="gn">${esc(g.name)}${N.overrides[g.chat] !== undefined ? '<span class="chip ai" style="height:17px">已覆写</span>' : ''}</span>
+        <span class="chip ${cls}">${label}</span>
+      </div>
+      ${open ? `<div class="crm-pv-b">
+        <div class="crm-pv-text">${r.html}</div>
+        ${c.level !== 'ok' ? `<div class="caption" style="color:var(--warning);margin-top:5px">${esc(c.why)}</div>` : ''}
+        <div style="display:flex;gap:7px;align-items:center;margin-top:7px;flex-wrap:wrap">
+          ${r.missing.map(k => `<input class="input" style="height:26px;width:110px;font-size:12px" placeholder="补 ${k}" data-nfix="${esc(g.chat)}" data-nvar-key="${k}">`).join('')}
+          <button class="btn btn-sm" data-nov="${esc(g.chat)}">单群覆写</button>
+          <button class="btn btn-sm" data-nai="${esc(g.chat)}">${icon('Sparkles', 12)} AI 改写</button>
+          ${N.overrides[g.chat] !== undefined ? `<button class="btn btn-sm" data-novdel="${esc(g.chat)}">恢复模板</button>` : ''}
+          <button class="btn btn-sm" data-nrm="${esc(g.chat)}">移出本次</button>
+        </div>
+      </div>` : ''}
+    </div>`;
+  }
+  function nBindPv(scope) {
+    $$('[data-nopen]', scope).forEach(h => h.onclick = () => {
+      const id = h.dataset.nopen;
+      N.open.has(id) ? N.open.delete(id) : N.open.add(id);
+      nRefreshPv();
+    });
+    $$('[data-nfix]', scope).forEach(inp => inp.onchange = () => {
+      N.fix[inp.dataset.nfix] = Object.assign({}, N.fix[inp.dataset.nfix], { [inp.dataset.nvarKey]: inp.value });
+      nRefreshPv();
+    });
+    $$('[data-nov]', scope).forEach(b => b.onclick = () => {
+      const g = N.groups.find(x => x.chat === b.dataset.nov);
+      const cur = N.overrides[g.chat] !== undefined ? N.overrides[g.chat] : N.body.replace(/\{\{(\w+)\}\}/g, (m, k) => nVarVal(g, k) || '⟦' + k + '⟧');
+      overlay().innerHTML = `<div class="crm-modal"><div class="box">
+        <div class="title-sm" style="margin-bottom:4px">单群覆写 · ${esc(g.name)}</div>
+        <div class="caption muted" style="margin-bottom:9px">只改这一个群的文案，其他群仍用模板。</div>
+        <textarea class="input" id="crmNOv" style="width:100%;min-height:100px">${esc(cur)}</textarea>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:11px">
+          <button class="btn" onclick="document.getElementById('crmOverlay').innerHTML=''">取消</button>
+          <button class="btn btn-primary" id="crmNOvSave">保存覆写</button>
+        </div></div></div>`;
+      $('#crmNOvSave').onclick = () => { N.overrides[g.chat] = $('#crmNOv').value; closeOverlay(); nRefreshPv(); };
+    });
+    $$('[data-novdel]', scope).forEach(b => b.onclick = () => { delete N.overrides[b.dataset.novdel]; nRefreshPv(); });
+    $$('[data-nai]', scope).forEach(b => b.onclick = async () => {
+      const chat = b.dataset.nai;
+      const g = N.groups.find(x => x.chat === chat);
+      const stashed = N.aiDraft && N.aiDraft[chat];
+      if (stashed) { delete N.aiDraft[chat]; nShowAi(chat, g, stashed); return; }
+      b.disabled = true;
+      const r = await cp('/api/plugin/crm/notify', { action: 'ai-rewrite', chat, body: N.body, fix: N.fix, overrides: N.overrides });
+      b.disabled = false;
+      if (r.error) { toast(r.error); return; }
+      // 慢响应不覆盖用户已切换的界面：存草稿，下次点该群 AI 改写直接取
+      if (overlay().innerHTML.trim()) { N.aiDraft = N.aiDraft || {}; N.aiDraft[chat] = r; toast('AI 改写已返回 · 界面已切换未弹窗，再点该群「AI 改写」查看'); return; }
+      nShowAi(chat, g, r);
+    });
+    $$('[data-nrm]', scope).forEach(b => b.onclick = () => { N.sel.delete(b.dataset.nrm); renderTab(); });
+  }
+  function nShowAi(chat, g, r) {
+    overlay().innerHTML = `<div class="crm-modal"><div class="box">
+      <div class="title-sm" style="margin-bottom:4px">AI 改写 · ${esc(g.name)}</div>
+      <div class="caption muted" style="margin-bottom:9px">${r.source === 'model' ? '模型润色' : '本地回退'} · ${esc(r.note || '')} · 应用后只改这一个群</div>
+      <div class="caption muted" style="margin-bottom:4px">原文</div>
+      <div class="crm-pv-text" style="margin-bottom:9px">${esc(r.original)}</div>
+      <div class="caption muted" style="margin-bottom:4px">改写稿（可再编辑）</div>
+      <textarea class="input" id="crmNAi" style="width:100%;min-height:90px">${esc(r.draft)}</textarea>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:11px">
+        <button class="btn" onclick="document.getElementById('crmOverlay').innerHTML=''">取消</button>
+        <button class="btn btn-brand" id="crmNAiApply">应用覆写</button>
+      </div></div></div>`;
+    $('#crmNAiApply').onclick = () => { N.overrides[chat] = $('#crmNAi').value; closeOverlay(); nRefreshPv(); toast('已应用为该群覆写，其他群不受影响'); };
+  }
+  function nRefreshList() {
+    const el = $('#crmNList'); if (!el) return;
+    const list = nFiltered();
+    el.innerHTML = list.map(g => `
+      <div class="crm-grow ${N.sel.has(g.chat) ? 'sel' : ''}" data-nsel="${esc(g.chat)}">
+        <input type="checkbox" ${N.sel.has(g.chat) ? 'checked' : ''}>
+        <div>
+          <div class="gn">${esc(g.name)}${g.stage ? `<span class="chip" style="height:17px">${esc(g.stage)}</span>` : ''}</div>
+          <div class="gm">${esc(g.cat)}${g.project ? ' · ' + esc(g.project) : ''} · ${g.members} 人</div>
+        </div>
+        <div class="gr mono">${g.m30} 条/30天<br>${g.slot ? '档期 ' + esc(g.slot) : '无档期'}</div>
+      </div>`).join('') || '<div style="padding:24px;text-align:center;color:var(--faint-foreground)">没有匹配的群</div>';
+    $$('[data-nsel]', el).forEach(row => row.onclick = () => {
+      const id = row.dataset.nsel;
+      N.sel.has(id) ? N.sel.delete(id) : N.sel.add(id);
+      renderTab();
+    });
+  }
+  function nRefreshPv() {
+    const el = $('#crmNPv'); if (!el) return;
+    const selG = nSelGroups();
+    el.innerHTML = selG.map(g => nPvRow(g, nCheck(g))).join('') || '<div style="padding:24px;text-align:center;color:var(--faint-foreground)">先在左侧选群</div>';
+    nBindPv(el);
+    const bar = $('.crm-sendbar');
+    if (bar) {
+      const checks = selG.map(g => nCheck(g));
+      const nOk = checks.filter(c => c.level !== 'warn').length;
+      const nWarn = checks.filter(c => c.level === 'warn').length;
+      const btn = $('#crmNEnqueue');
+      bar.querySelector('.chip.success').textContent = nOk + ' 通过';
+      let w = bar.querySelector('.chip.warning');
+      if (nWarn) { if (!w) { w = document.createElement('span'); w.className = 'chip warning'; bar.insertBefore(w, bar.querySelector('.caption')); } w.textContent = nWarn + ' 待补'; }
+      else if (w) w.remove();
+      if (btn) { btn.disabled = !(selG.length && !nWarn && N.body.trim()); btn.textContent = `入队发送（${selG.length} 群）`; }
+    }
+  }
+
+  async function nEnqueue() {
+    const selG = nSelGroups();
+    const tpl = N.tpls.find(t => t.id === N.tplId);
+    const title = (tpl ? tpl.name : '自定义通知') + ' · ' + selG.length + ' 群';
+    const r = await cp('/api/plugin/crm/notify', {
+      action: 'task-create', title, templateId: N.tplId, body: N.body,
+      gids: selG.map(g => g.chat), fix: N.fix, overrides: N.overrides,
+      filter: { cat: N.cat, stage: N.stage, q: N.q, active: N.active },
+    });
+    if (r.error) { toast(r.error); return; }
+    const e = await cp('/api/plugin/crm/notify', { action: 'task-enqueue', id: r.id });
+    if (e.error) {
+      toast(e.error + (e.problems ? '：' + e.problems.map(p => (p.name || p.chat) + ' ' + p.why).join('；') : ''));
+      return;
+    }
+    N.taskId = r.id;
+    toast('已入队 ' + e.items.length + ' 条 · 来源 crm-notify · 逐群确认后发送');
+    nOpenQueue();
+  }
+
+  async function nOpenQueue() {
+    const nd = await api('/api/plugin/crm/notify/bootstrap');
+    N.tasks = nd.tasks;
+    const t = N.tasks.find(x => x.id === N.taskId);
+    if (!t) { toast('任务不存在'); return; }
+    if (!N.pollTimer) N.pollTimer = setInterval(() => {
+      if (document.getElementById('crmNQueueDrawer')) nOpenQueue();
+      else { clearInterval(N.pollTimer); N.pollTimer = null; N.lastSig = ''; }
+    }, 5000);
+    const done = t.items.filter(i => i.status === 'sent').length;
+    const fail = t.items.filter(i => i.status === 'failed').length;
+    const pend = t.items.filter(i => i.status === 'pending').length;
+    const stMap = { pending: ['brand', '待确认'], sending: ['warning', '发送中…'], sent: ['success', '已发'], failed: ['danger', '失败'], cancelled: ['', '已取消'] };
+    const sig = t.items.map(i => i.status).join(',') + '|' + t.auto;
+    if (sig === N.lastSig && document.getElementById('crmNQueueDrawer')) return;
+    N.lastSig = sig;
+    overlay().innerHTML = `
+    <div class="crm-mask" onclick="if(event.target===this)document.getElementById('crmOverlay').innerHTML=''"></div>
+    <div class="crm-drawer" id="crmNQueueDrawer">
+      <div class="dh"><div style="flex:1"><div class="title-sm">发送队列 · ${esc(t.title)}</div>
+        <div class="caption muted">复用内核 send-queue · 标题校验 / 读回防发错 / 截图审计</div></div>
+        <button class="btn btn-sm" onclick="document.getElementById('crmOverlay').innerHTML=''">✕</button></div>
+      <div class="db">
+        <div class="card" style="padding:9px 12px;display:flex;align-items:center;gap:9px;flex-wrap:wrap">
+          <label class="crm-switch ${t.auto ? 'on' : ''}" id="crmNAuto"><span class="tr"></span>后台自动发</label>
+          <span class="micro faint">${t.auto ? '内核调度 · 关页继续 · 间隔 ' + (t.autoInterval || '30–60') + 's · 静默不发 · 失败自停' : '开启后由内核串行发送，关页继续'}</span>
+          ${t.auto ? `<button class="btn btn-sm" id="crmNStop" style="margin-left:auto;background:var(--destructive);color:#fff;border-color:transparent">急停</button>` : ''}
+        </div>
+        <div style="display:flex;align-items:center;gap:9px"><div class="crm-prog"><i style="width:${(done + fail) / Math.max(1, t.items.length) * 100}%"></i></div><span class="caption mono">${done + fail}/${t.items.length}</span></div>
+        ${t.items.map(i => {
+          const st = stMap[i.status] || ['', i.status];
+          return `<div class="crm-qitem">
+            <div class="qh"><b>${esc(i.chatName || i.chat)}</b><span class="chip ${st[0]}">${st[1]}${i.dryRun ? '（干跑）' : ''}</span></div>
+            <div class="qt">${esc(i.text)}</div>
+            ${i.reason ? `<div class="caption" style="color:var(--destructive);margin-top:5px">${esc(i.reason)}</div>` : ''}
+            <div class="qf">
+              ${i.status === 'pending' ? `<button class="btn btn-sm btn-brand" data-nconfirm="${i.queueId}">确认发送</button><button class="btn btn-sm" data-ncancel="${i.queueId}">取消</button>` : ''}
+              ${i.status === 'failed' || i.status === 'cancelled' ? `<button class="btn btn-sm" data-nretry="${i.id}">重试</button>` : ''}
+              ${i.status === 'sent' ? `<span class="micro faint">读回核对通过 · 截图已存档</span>` : ''}
+            </div>
+          </div>`;
+        }).join('')}
+      </div>
+      <div class="df">
+        <span class="caption muted">${done} 已发 · ${fail} 失败 · ${pend} 待确认</span>
+        <button class="btn btn-primary" style="margin-left:auto" onclick="document.getElementById('crmOverlay').innerHTML=''">关闭</button>
+      </div>
+    </div>`;
+    $('#crmNAuto').onclick = async () => {
+      const r = await cp('/api/plugin/crm/notify', { action: 'task-patch', id: t.id, patch: { auto: t.auto ? 0 : 1 } });
+      if (r.error) { toast(r.error); return; }
+      toast(t.auto ? '后台自动发已关' : '后台自动发已开 · 内核串行发送，关页继续');
+      N.lastSig = ''; nOpenQueue();
+    };
+    const stop = $('#crmNStop');
+    if (stop) stop.onclick = async () => {
+      await cp('/api/plugin/crm/notify', { action: 'task-patch', id: t.id, patch: { auto: 0 } });
+      for (const i of t.items) if (i.status === 'pending') await cp('/api/plugin/crm/notify', { action: 'cancel-item', queueId: i.queueId });
+      toast('急停：自动发已关，待发已清空');
+      N.lastSig = ''; nOpenQueue();
+    };
+    $$('[data-nconfirm]', overlay()).forEach(b => b.onclick = async () => {
+      b.disabled = true;
+      const r = await cp('/api/plugin/crm/notify', { action: 'confirm', queueId: b.dataset.nconfirm });
+      if (r && r.ok === false) toast(r.reason || '发送失败');
+      nOpenQueue();
+    });
+    $$('[data-ncancel]', overlay()).forEach(b => b.onclick = async () => {
+      await cp('/api/plugin/crm/notify', { action: 'cancel-item', queueId: b.dataset.ncancel });
+      nOpenQueue();
+    });
+    $$('[data-nretry]', overlay()).forEach(b => b.onclick = async () => {
+      const r = await cp('/api/plugin/crm/notify', { action: 'item-retry', itemId: Number(b.dataset.nretry) });
+      if (r.error) toast(r.error); else toast('已重新入队，待确认');
+      nOpenQueue();
+    });
+  }
+  async function nOpenHist() {
+    const nd = await api('/api/plugin/crm/notify/bootstrap');
+    N.tasks = nd.tasks;
+    const stMap = { draft: ['', '草稿'], queued: ['brand', '待发送'], done: ['success', '已完成'], partial: ['warning', '部分失败'], cancelled: ['', '已取消'] };
+    overlay().innerHTML = `
+    <div class="crm-mask" onclick="if(event.target===this)document.getElementById('crmOverlay').innerHTML=''"></div>
+    <div class="crm-drawer">
+      <div class="dh"><div class="title-sm" style="flex:1">历史通知任务</div>
+        <button class="btn btn-sm" onclick="document.getElementById('crmOverlay').innerHTML=''">✕</button></div>
+      <div class="db">
+        ${N.tasks.map(t => {
+          const st = stMap[t.status] || ['', t.status];
+          const done = t.items.filter(i => i.status === 'sent').length;
+          const fail = t.items.filter(i => i.status === 'failed').length;
+          return `<div class="card" style="padding:10px 13px">
+            <div style="display:flex;align-items:center;gap:8px">
+              <b style="font-size:var(--text-label);flex:1">${esc(t.title)}</b>
+              ${t.auto ? '<span class="chip brand">自动发</span>' : ''}
+              <span class="chip ${st[0]}">${st[1]}</span>
+            </div>
+            <div class="caption muted" style="margin:4px 0 7px">${t.gids.length} 群 · ${fmtTs(t.updatedAt)}${t.items.length ? ' · ' + done + '/' + t.items.length + ' 已发' : ''}${fail ? ' · ' + fail + ' 失败' : ''}</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              ${t.status === 'queued' || t.status === 'partial' ? `<button class="btn btn-sm btn-brand" data-nq="${t.id}">打开队列</button>` : ''}
+              ${fail ? `<button class="btn btn-sm" data-nrf="${t.id}">补发失败</button>` : ''}
+              <button class="btn btn-sm" data-nre="${t.id}">复用</button>
+              <button class="btn btn-sm" data-ndel="${t.id}">删除</button>
+            </div>
+          </div>`;
+        }).join('') || '<div style="padding:24px;text-align:center;color:var(--faint-foreground)">还没有通知任务</div>'}
+        <div class="micro faint">每条发送关联 sends.jsonl 审计：截图 / 读回 / 耗时</div>
+      </div>
+    </div>`;
+    $$('[data-nq]', overlay()).forEach(b => b.onclick = () => { N.taskId = Number(b.dataset.nq); nOpenQueue(); });
+    $$('[data-nrf]', overlay()).forEach(b => b.onclick = async () => {
+      const t = N.tasks.find(x => x.id === Number(b.dataset.nrf));
+      for (const i of t.items) if (i.status === 'failed') await cp('/api/plugin/crm/notify', { action: 'item-retry', itemId: i.id });
+      toast('失败项已重新入队'); N.taskId = t.id; nOpenQueue();
+    });
+    $$('[data-nre]', overlay()).forEach(b => b.onclick = () => {
+      const t = N.tasks.find(x => x.id === Number(b.dataset.nre));
+      N.body = t.body; N.tplId = t.templateId; N.sel = new Set(t.gids); N.fix = t.fix || {}; N.overrides = t.overrides || {};
+      closeOverlay(); toast('已复用任务内容，可编辑后重新入队'); renderTab();
+    });
+    $$('[data-ndel]', overlay()).forEach(b => b.onclick = async () => {
+      await cp('/api/plugin/crm/notify', { action: 'task-delete', id: Number(b.dataset.ndel) });
+      nOpenHist();
+    });
+  }
 
   window.__wxPluginTabs.push({ id: 'crm', name: 'CRM', icon: 'Workflow', render: tabCrm });
   if (document.getElementById('appShell')) render();

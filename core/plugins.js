@@ -114,6 +114,14 @@ function emit(hook, payload) {
   }
 }
 
+/** 后台节拍：server 每 10s 调一次，插件可选实现 tick()（如群通知顺序自动发）。异常吞掉。 */
+function tick() {
+  for (const p of enabled()) {
+    if (typeof p.mod.tick !== 'function') continue;
+    try { p.mod.tick(); } catch (e) { /* 插件节拍失败不阻塞 */ }
+  }
+}
+
 /** 浏览器侧脚本：按启用顺序拼接各插件 ui.js（声明式注册，见 plugins/crm/ui.js 头注） */
 function uiScripts() {
   let js = '/* plugins: ' + enabled().map(p => p.id + '@' + p.version).join(', ') + ' */\n';
@@ -150,4 +158,4 @@ function setState(id, on) {
   return { ok: true, restartRequired: true };
 }
 
-module.exports = { DIR, load, list, enabled, routes, mcpTools, uiScripts, emit, setState };
+module.exports = { DIR, load, list, enabled, routes, mcpTools, uiScripts, emit, tick, setState, reload: () => { CACHE = null; } };
