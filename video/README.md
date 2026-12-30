@@ -1,6 +1,6 @@
 # 功能演示片工程
 
-成片：[`docs/demo.mp4`](../docs/demo.mp4) · 67s · 1920×1080 · 30fps · 无 BGM，只有音效。
+成片：[`docs/demo.mp4`](../docs/demo.mp4) · 89s · 1920×1080 · 30fps · 无 BGM，只有音效。
 
 画面里的数据**全部虚构**，由 `tools/demo-fixture.js` 生成，不含任何真实微信账号或对话。
 设计与分镜判断记录在 [DESIGN.md](DESIGN.md)。
